@@ -248,7 +248,7 @@ class _ReplyCard(_Surface):
 class Overlay:
     def __init__(self, on_fill, on_toggle_capture=None, on_target_change=None, result_of=None,
                  on_toggle_debug=None, on_language_changed=None, on_summary=None,
-                 on_portrait=None, on_psych_deep=None):
+                 on_portrait=None, on_psych_deep=None, on_archive=None):
         """result_of(会话名) → 那个会话上次的结果或 None；切着看别的会话时用它把旧结果放回来。
         on_target_change(会话名, 人名) → 用户在群里挑了回复对象。
         on_toggle_debug(开不开) → 开关调试视图那个独立窗口。
@@ -265,6 +265,7 @@ class Overlay:
         self.on_summary = on_summary
         self.on_portrait = on_portrait
         self.on_psych_deep = on_psych_deep
+        self.on_archive = on_archive
         self._summaries = {}   # {会话名: 五段文本}
         self._summary_stale = set()  # 有了新消息、但总结还没重算的会话
         self._summary_busy = set()   # 正在总结的会话
@@ -304,9 +305,16 @@ class Overlay:
         name = _label("京安智猎", 20, theme.P["brand"], True)  # 中文名比原来的「Jev」宽，别再钉死宽度
         name.setAttribute(Qt.WA_TransparentForMouseEvents)
         title.addWidget(name)
-        self.subtitle = _label("聊天回复助手", 12, _MUTED)
-        self.subtitle.setAttribute(Qt.WA_TransparentForMouseEvents)
-        title.addWidget(self.subtitle, 1)
+        self.archiveButton = PushButton("")
+        self.archiveButton.setFixedHeight(24)
+        self.archiveButton.setCursor(Qt.PointingHandCursor)
+        bind(self.archiveButton, "档案：查看所有对方档案", "setToolTip")
+        self.archiveButton.clicked.connect(lambda: self.on_archive and self.on_archive())
+        self._archive_open = False
+        title.addWidget(self.archiveButton)
+        self._update_archive_button()
+        # 副标题原来在这里，现在换成了上面的「档案」按钮；剩下这点空白当弹性占位
+        title.addStretch(1)
         self.captureSwitch = SwitchButton(header)
         bind(self.captureSwitch, "采集中", "setOnText")
         bind(self.captureSwitch, "已暂停", "setOffText")
@@ -408,7 +416,7 @@ class Overlay:
 
     def _apply_compact(self, compact):
         """紧凑/常规两套间距和可见性；断点没变时不会被调用。"""
-        self.subtitle.setVisible(not compact)
+        self.archiveButton.setVisible(not compact)
         bind(self.captureSwitch, lambda: "" if self._compact else T("采集中"), "setOnText")
         bind(self.captureSwitch, lambda: "" if self._compact else T("已暂停"), "setOffText")
         for label in self._hintLabels:
@@ -1162,6 +1170,28 @@ class Overlay:
         self.settingsButton.setEnabled(False)
         self.languageBox.setFocus()
         self.settingsPage.verticalScrollBar().setValue(0)
+
+    def set_archive_count(self, count: int):
+        self._archive_count = int(count)
+        self._update_archive_button()
+
+    def set_archive_open(self, on: bool):
+        self._archive_open = bool(on)
+        self._update_archive_button()
+
+    def _update_archive_button(self):
+        count = getattr(self, "_archive_count", None)
+        label = T("档案") + (f" {count}" if count is not None else "")
+        self.archiveButton.setText(label)
+        if self._archive_open:
+            self.archiveButton.setStyleSheet(
+                f"QPushButton {{ color: {theme.P['on_accent']}; background: {theme.P['accent']};"
+                f" border: none; border-radius: 6px; padding: 2px 10px; }}")
+        else:
+            self.archiveButton.setStyleSheet(
+                f"QPushButton {{ color: {theme.P['title']}; background: {theme.P['card']};"
+                f" border: 1px solid {theme.P['border']}; border-radius: 6px; padding: 2px 10px; }}"
+                f"QPushButton:hover {{ border-color: {theme.P['accent']}; }}")
 
     def _back_home(self):
         self.jev.keyEdit.clear()

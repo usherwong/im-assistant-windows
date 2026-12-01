@@ -15,7 +15,8 @@ import traceback
 from collections import deque
 from datetime import datetime
 
-from app import contacts, metrics, net, psych, roles, settings, update, worker
+from PySide6.QtCore import QTimer
+from app import archive, contacts, metrics, net, psych, roles, settings, update, worker
 from app.capture import dpi_aware, find_chat_hwnd, integrity_rid, window_rect
 from app.fill import fill
 from app.overlay import Overlay
@@ -273,6 +274,7 @@ def drain():
                 if notes:
                     ov.log("[档案] 自动写入：" + "；".join(notes))
                     ov.refresh_profile_if_open()
+                    ov.set_archive_count(_archive_count())
         except Exception:
             pass
         ov.set_targets(title, chat["senders"], target_of(title))  # 显不显示这一行由悬浮窗按开关决定
@@ -437,6 +439,42 @@ def start_psych_deep(title):
     threading.Thread(target=run, daemon=True).start()
 
 
+def _archive_count():
+    return len(roles.load_contacts().get("contacts") or {})
+
+
+def toggle_archive():
+    """标题栏的「档案」按钮：点一下开，再点一下收。"""
+    global archive_win
+    if archive_win is None:
+        archive_win = archive.ArchiveWindow(on_open_chat=_open_chat_from_archive)
+        # 摆屏幕中间并保证整窗可见：面板在右边缘，直接贴过去会跑到屏幕外
+        screen = ov.app.primaryScreen().availableGeometry()
+        width = min(1000, screen.width() - 80)
+        height = min(660, screen.height() - 80)
+        archive_win.resize(width, height)
+        archive_win.move(screen.left() + (screen.width() - width) // 2,
+                         screen.top() + (screen.height() - height) // 2)
+    if archive_win.isVisible():
+        archive_win.hide()
+        ov.set_archive_open(False)
+    else:
+        archive_win.refresh()
+        archive_win.show()
+        archive_win.raise_()
+        archive_win.activateWindow()
+        ov.set_archive_open(True)
+
+
+def _open_chat_from_archive(chat_key):
+    """从档案窗口切到某个会话（只在面板里切，不动聊天软件）。"""
+    title = chat_key
+    index = ov.chatBox.findText(title)
+    if index >= 0:
+        ov.chatBox.setCurrentIndex(index)
+        ov.set_status(f"{T('已切到')} {title}", "idle")
+
+
 def tick():
     try:
         dock()
@@ -512,12 +550,17 @@ if __name__ == "__main__":  # Windows 的 spawn 会让子进程重新执行本�
     capture_on = multiprocessing.Event()  # 父子进程共用的开关，置位=采集
     debug_on = multiprocessing.Event()  # 同上，置位=子进程往队列里送整帧给调试窗
     child = dbg = None
+    archive_win = None
     docked = None  # 上次贴靠用的窗口矩形；窗口没动就不用重新贴
     ov = Overlay(on_fill=fill_reply, on_toggle_capture=on_toggle_capture,
                  on_target_change=on_target_change, on_toggle_debug=set_debug,
                  on_language_changed=on_language_changed, on_summary=start_summary, on_portrait=start_portrait, on_psych_deep=start_psych_deep,
+                 on_archive=toggle_archive,
                  result_of=lambda t: chats.get(t, {}).get("result"))
     ov.log("[网络] " + net_msg)
+    ov.set_archive_count(_archive_count())
+    if os.environ.get("JEV_OPEN_ARCHIVE"):  # 调试/截图用：启动就打开档案窗口
+        QTimer.singleShot(900, toggle_archive)
     try:
         state["hwnd"], found = find_chat_hwnd()
         state["app"], state["app_obj"] = found.key, found
