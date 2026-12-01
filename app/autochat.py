@@ -33,6 +33,7 @@ class AutoChat:
         self.due_at = 0.0
         self.pending = ""
         self.reason = ""
+        self.marker = None  # 回过哪条对方消息（用来防止同一条重复发）
 
     # ── 生命周期 ────────────────────────────────────────────────────────
     def start(self, chat: str, topic: str, limit: int, unit: str, pace_name: str) -> None:
@@ -48,6 +49,7 @@ class AutoChat:
         self.due_at = 0.0
         self.pending = ""
         self.reason = ""
+        self.marker = None
 
     def stop(self, reason: str = "") -> None:
         self.active = False

@@ -7,6 +7,9 @@
 两个模型（判断 Jev / 起草语言模型）的来源和 key 在独立设置页填写，不用改代码。IDE 里直接 Run。
 """
 import ctypes
+
+# 模块级就拿好 user32：_autochat_tick 这类函数在 __main__ 之外也会用到
+u32 = ctypes.windll.user32
 import multiprocessing
 import queue
 import threading
@@ -485,6 +488,14 @@ def _chat_key(name):
     return "".join(text.split()).casefold()
 
 
+def _autochat_begin(chat, topic, limit, unit, pace):
+    """真正开始（不弹框）。dry-run 时不发送，只记录。"""
+    autochat.start(chat, topic, limit, unit, pace)
+    ov.set_autochat_running(True, T("自主聊天中") + " · " + autochat.summary())
+    ov.log(f"[自主聊天] 开始：会话={chat} 上限={limit}{unit} 节奏={pace}"
+           + ("（dry-run）" if os.environ.get("JEV_AUTOCHAT_DRYRUN") else ""))
+
+
 def start_autochat(topic, limit, unit, pace):
     """开启自主聊天：先确认会话，再要一次确认，然后开始跑。"""
     try:
@@ -503,9 +514,8 @@ def start_autochat(topic, limit, unit, pace):
             QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
         if answer != QMessageBox.Yes:
             return
-        autochat.start(live or chat, topic, limit, unit, pace)
-        ov.set_autochat_running(True, T("自主聊天中") + " · " + autochat.summary())
-        ov.set_status(T("自主聊天已开始"), "success")
+        _autochat_begin(live or chat, topic, limit, unit, pace)
+        ov.set_status(T("自主聊天已开始") + " · " + str(live or chat), "success")
     except Exception as exc:
         ov.set_status(T("自主聊天开不起来：") + str(exc)[:80], "error")
         ov.log("[自主聊天] 启动失败：" + str(exc)[:120])
@@ -536,9 +546,29 @@ def _autochat_tick():
         stop_autochat(T("已到上限"))
         return
     ov.update_autochat(T("自主聊天中") + " · " + autochat.summary())
+    # 没有待发的句子时，直接看面板上这份结果：只要最后一条是对方说的、且这条还没回过，就排期。
+    # 不依赖 results 循环里的 title（那是另一条链路，名字对不上就永远排不上）。
+    if not autochat.pending:
+        live = state.get("chat") or ov.current_chat()
+        info = chat_of(live) if live else {}
+        hist = info.get("history") or []
+        result = info.get("result") or {}
+        last = hist[-1] if hist else None
+        if last and last[0] == "her" and result.get("best_reply"):
+            marker = f"{len(hist)}|{str(last[1])[:30]}"
+            if marker != autochat.marker:
+                autochat.marker = marker
+                wait = autochat.schedule(result["best_reply"], len(str(last[1])))
+                ov.update_autochat(T("自主聊天中") + f" · {autochat.summary()} · "
+                                   + T("下一句约") + f" {wait:.0f}s")
+                ov.log(f"[自主聊天] 排期 {wait:.0f}s：{str(result['best_reply'])[:30]}")
     if not autochat.ready():
         return
     text = autochat.take()
+    if os.environ.get("JEV_AUTOCHAT_DRYRUN"):
+        autochat.count_sent()
+        ov.log(f"[自主聊天][dry-run] #{autochat.sent} 本应发送：{text[:40]}")
+        return
     try:
         fill(hwnd, state["area"], text, state.get("app_obj"))
         press_enter(hwnd)
@@ -546,6 +576,7 @@ def _autochat_tick():
         stop_autochat(str(exc)[:60])
         return
     autochat.count_sent()
+    ov.update_autochat(T("自主聊天中") + " · " + autochat.summary())
     ov.log(f"[自主聊天] #{autochat.sent} 已发送：{text[:40]}")
     if autochat.exhausted():
         stop_autochat(T("已到上限"))
@@ -627,8 +658,12 @@ def tick():
                     ov.show_summary(title, text, stale=False)
             elif title == ov.current_chat():
                 ov.set_summary_error(title, payload[:120])
-    except Exception:
-        traceback.print_exc()  # 一帧出错不退出
+    except Exception as exc:
+        traceback.print_exc()
+        try:
+            ov.log("[tick 异常] " + str(exc)[:120])
+        except Exception:
+            pass  # 一帧出错不退出
     ov.after(50, tick)
 
 
@@ -652,6 +687,15 @@ if __name__ == "__main__":  # Windows 的 spawn 会让子进程重新执行本�
     ov.set_archive_count(_archive_count())
     if os.environ.get("JEV_AUTOCHAT"):  # 调试/截图用：启动就展开自主聊天配置卡
         QTimer.singleShot(700, lambda: ov.autoSwitch.setChecked(True))
+    if os.environ.get("JEV_AUTOCHAT_DRYRUN"):  # 调试用：自动开始一轮 dry-run
+        def _try_start_dry():
+            live = state.get("chat") or ov.current_chat()
+            if live:
+                ov.autoSwitch.setChecked(True)
+                _autochat_begin(live, "测试主题", 3, "条", "快一点")
+            else:
+                QTimer.singleShot(2000, _try_start_dry)
+        QTimer.singleShot(2500, _try_start_dry)
     if os.environ.get("JEV_TEST_AUTOSTART"):  # 调试用：直接走一遍 start_autochat
         QTimer.singleShot(1500, lambda: start_autochat("测试主题", 2, "条", "自然"))
     if os.environ.get("JEV_OPEN_ARCHIVE"):  # 调试/截图用：启动就打开档案窗口

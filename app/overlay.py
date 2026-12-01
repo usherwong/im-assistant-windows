@@ -1458,7 +1458,14 @@ class Overlay:
         bar.setValue(bar.maximum() if follow else position)
 
     def log(self, line):
-        """采集状态行：只进正在看的那个会话，不按会话存。"""
+        """采集状态行：只进正在看的那个会话，不按会话存；同时落盘一份，方便排查。"""
+        try:
+            import os
+            from app.settings import data_dir
+            with open(os.path.join(data_dir(), "jazl.log"), "a", encoding="utf-8") as fh:
+                fh.write(f"{datetime.now().strftime('%H:%M:%S')} {line}\n")
+        except Exception:
+            pass
         bar = self.feed.verticalScrollBar()
         follow = self.feed.isHidden() or bar.value() >= bar.maximum() - 4
         self._feed_entries.append(line)
