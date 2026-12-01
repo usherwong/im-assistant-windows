@@ -21,15 +21,15 @@ from qfluentwidgets import (
     setCustomStyleSheet, setFont, setTheme, setThemeColor,
 )
 
-from app import i18n, metrics as app_metrics, roles, settings
+from app import i18n, metrics as app_metrics, roles, settings, theme
 from app.version import VERSION
 from core import jev_client, llm, providers, scenes
 from core.questions import CHOICE_LABELS
 from app.i18n import LANGUAGES, T, bind
 
 _LOG_LINES = 300
-_MUTED = "#68776f"
-_GREEN = "#18794e"
+_MUTED = theme.P["muted"]
+_GREEN = theme.P["accent"]
 _RELATIONSHIPS = [
     ("不填", ""), ("恋人", "romantic partners"), ("朋友", "friends"), ("同事", "colleagues"),
     ("家人", "family"), ("自定义", None),
@@ -152,7 +152,7 @@ class _Surface(CardWidget):
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
 
     def _normalBackgroundColor(self):
-        return QColor("#edf7f0" if self.accent else "#ffffff")
+        return QColor(theme.P["card_accent"] if self.accent else theme.P["card"])
 
     def _hoverBackgroundColor(self):
         return self._normalBackgroundColor()
@@ -248,7 +248,7 @@ class Overlay:
         on_summary(会话名) → 用户点了「总结」，后台跑一次。
         on_portrait(会话名) → 用户点了「更新画像」，后台跑一次。"""
         self.app = QApplication.instance() or QApplication([])
-        setTheme(Theme.LIGHT)
+        setTheme(Theme.DARK if theme.P["dark"] else Theme.LIGHT)
         setThemeColor(_GREEN, save=False)
         self.on_fill = on_fill
         self.on_toggle_capture = on_toggle_capture
@@ -280,7 +280,8 @@ class Overlay:
         self.win.setWindowTitle("京安智猎")
         self.win.setWindowFlags(Qt.Window | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
         self.win.setStyleSheet(
-            "QWidget#assistantWindow { background: #f5f7f6; border: 1px solid #dce3de; border-radius: 14px; }"
+            f"QWidget#assistantWindow {{ background: {theme.P['bg']}; "
+            f"border: 1px solid {theme.P['border']}; border-radius: 14px; }}"
         )
         self.win.setMinimumWidth(320)
         self.win.setMaximumWidth(640)
@@ -291,7 +292,7 @@ class Overlay:
         title = QHBoxLayout(header)
         title.setContentsMargins(18, 12, 10, 10)
         title.setSpacing(8)
-        name = _label("京安智猎", 20, "#233c2f", True)  # 中文名比原来的「Jev」宽，别再钉死宽度
+        name = _label("京安智猎", 20, theme.P["brand"], True)  # 中文名比原来的「Jev」宽，别再钉死宽度
         name.setAttribute(Qt.WA_TransparentForMouseEvents)
         title.addWidget(name)
         self.subtitle = _label("聊天回复助手", 12, _MUTED)
@@ -414,7 +415,7 @@ class Overlay:
     def _build_home(self):
         self.home, body = self._scroll_page()
         heading = QHBoxLayout()
-        heading.addWidget(_tlabel("回复建议", 23, "#24382d", True), 1)
+        heading.addWidget(_tlabel("回复建议", 23, theme.P["heading"], True), 1)
         self.updated = _label("", 11, _MUTED)
         self.updated.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         heading.addWidget(self.updated)
@@ -466,7 +467,7 @@ class Overlay:
         context_box.setContentsMargins(0, 0, 0, 0)
         context_box.setSpacing(5)
         context_box.addWidget(_tlabel("对方最近说", 11, _MUTED))
-        self.latest = _label("", 14, "#42574a")
+        self.latest = _label("", 14, theme.P["body"])
         self.latest.setTextInteractionFlags(Qt.TextSelectableByMouse)
         context_box.addWidget(self.latest)
         self.context.hide()
@@ -483,7 +484,7 @@ class Overlay:
         self.tension.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         row.addWidget(self.tension)
         insight_box.addLayout(row)
-        self.summary = _label("", 14, "#304c3c", True)
+        self.summary = _label("", 14, theme.P["title"], True)
         insight_box.addWidget(self.summary)
         self.intent = _label("", 12, _MUTED)
         insight_box.addWidget(self.intent)
@@ -500,7 +501,7 @@ class Overlay:
         symbol = _label("…", 30, _GREEN, True)
         symbol.setAlignment(Qt.AlignCenter)
         empty_box.addWidget(symbol)
-        self.emptyTitle = _tlabel("等待对方的新消息", 17, "#304c3c", True)
+        self.emptyTitle = _tlabel("等待对方的新消息", 17, theme.P["title"], True)
         self.emptyTitle.setAlignment(Qt.AlignCenter)
         empty_box.addWidget(self.emptyTitle)
         self.emptyHint = _tlabel("保持聊天窗口打开。\n收到新消息后，回复建议会出现在这里。", 13, _MUTED)
@@ -540,13 +541,13 @@ class Overlay:
         sbox.setContentsMargins(14, 12, 14, 12)
         sbox.setSpacing(6)
         srow = QHBoxLayout()
-        srow.addWidget(_tlabel("对话总结", 13, "#304c3c", True), 1)
+        srow.addWidget(_tlabel("对话总结", 13, theme.P["title"], True), 1)
         self.summaryButton = PushButton("")
         self.summaryButton.setFixedHeight(26)
         self.summaryButton.clicked.connect(self._on_summary_clicked)
         srow.addWidget(self.summaryButton)
         sbox.addLayout(srow)
-        self.summaryBody = _label("", 12, "#42574a")
+        self.summaryBody = _label("", 12, theme.P["body"])
         sbox.addWidget(self.summaryBody)
         self.summaryNote = _label("", 11, _MUTED)
         sbox.addWidget(self.summaryNote)
@@ -557,12 +558,12 @@ class Overlay:
             box.setContentsMargins(14, 12, 14, 12)
             box.setSpacing(6)
             row = QHBoxLayout()
-            row.addWidget(_tlabel(title, 13, "#304c3c", True), 1)
+            row.addWidget(_tlabel(title, 13, theme.P["title"], True), 1)
             verdict = _label("", 12, _MUTED)
             verdict.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
             row.addWidget(verdict)
             box.addLayout(row)
-            detail = _label("", 12, "#42574a")
+            detail = _label("", 12, theme.P["body"])
             box.addWidget(detail)
             note = _label("", 11, _MUTED)
             box.addWidget(note)
@@ -582,17 +583,14 @@ class Overlay:
         self.settingsPage, body = self._scroll_page()
         heading = QHBoxLayout()
         heading.addWidget(_tool(FIF.RETURN, "返回回复建议", self._back_home))
-        heading.addWidget(_tlabel("设置", 23, "#24382d", True), 1)
+        heading.addWidget(_tlabel("设置", 23, theme.P["heading"], True), 1)
         body.addLayout(heading)
-        banner = _mp_banner_path()
-        if os.path.exists(banner):
-            body.addWidget(_MpBanner(banner))
 
         language = _Surface()
         box = QVBoxLayout(language)
         box.setContentsMargins(16, 16, 16, 18)
         box.setSpacing(12)
-        language_label = _tlabel("界面语言 / Language", 16, "#304c3c", True)
+        language_label = _tlabel("界面语言 / Language", 16, theme.P["title"], True)
         box.addWidget(language_label)
         self.languageBox = ComboBox()
         self.languageBox.setMinimumWidth(0)
@@ -607,13 +605,26 @@ class Overlay:
         box.addWidget(self.languageOverrideHint)
         body.addWidget(language)
 
+        # —— 主题 ——
+        look = _Surface()
+        box = QVBoxLayout(look)
+        box.setContentsMargins(16, 16, 16, 18)
+        box.setSpacing(10)
+        box.addWidget(_tlabel("主题", 16, theme.P["title"], True))
+        self.themeBox = ComboBox()
+        self.themeBox.setMinimumWidth(0)
+        self.themeBox.addItems([T("科技深色"), T("浅色")])
+        box.addWidget(self.themeBox)
+        box.addWidget(self._hint("默认深色。切换后需要重启程序才生效。"))
+        body.addWidget(look)
+
         # —— 数据目录（配置/档案存这里，程序放哪都行）——
         folder = _Surface()
         box = QVBoxLayout(folder)
         box.setContentsMargins(16, 16, 16, 18)
         box.setSpacing(10)
-        box.addWidget(_tlabel("数据目录", 16, "#304c3c", True))
-        self.dataDirLabel = _label("", 12, "#42574a")
+        box.addWidget(_tlabel("数据目录", 16, theme.P["title"], True))
+        self.dataDirLabel = _label("", 12, theme.P["body"])
         self.dataDirLabel.setTextInteractionFlags(Qt.TextSelectableByMouse)
         box.addWidget(self.dataDirLabel)
         box.addWidget(self._hint(
@@ -634,7 +645,7 @@ class Overlay:
         box = QVBoxLayout(preference)
         box.setContentsMargins(16, 16, 16, 18)
         box.setSpacing(12)
-        box.addWidget(_tlabel("回复偏好", 16, "#304c3c", True))
+        box.addWidget(_tlabel("回复偏好", 16, theme.P["title"], True))
         relation_label = _tlabel("你们的关系", 13)
         box.addWidget(relation_label)
         self.relationshipBox = ComboBox()
@@ -710,7 +721,7 @@ class Overlay:
         box = QVBoxLayout(models)
         box.setContentsMargins(16, 16, 16, 18)
         box.setSpacing(12)
-        box.addWidget(_tlabel("模型", 16, "#304c3c", True))
+        box.addWidget(_tlabel("模型", 16, theme.P["title"], True))
         self._fetched = _Fetched()
         self._fetched.done.connect(self._models_fetched)
         self._ollama_done = _Probe()
@@ -796,7 +807,7 @@ class Overlay:
                                 stored_key=lambda k=kind: (settings.jev_key() if k == "jev"
                                                            else settings.llm_key()))
         heading = QHBoxLayout()
-        heading.addWidget(_tlabel(title, 14, "#304c3c", True), 1)
+        heading.addWidget(_tlabel(title, 14, theme.P["title"], True), 1)
         group.keyState = _label("", 12, _GREEN)
         group.keyState.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         heading.addWidget(group.keyState)
@@ -983,6 +994,10 @@ class Overlay:
         self._set_group(self.draft, settings.draft_provider(), settings.draft_model())
         self.baseEdit.setText(settings.draft_base_url())
         self.thinkingSwitch.setChecked(settings.thinking())
+        self.themeBox.blockSignals(True)
+        self.themeBox.setCurrentIndex(0 if settings.theme() == "dark" else 1)
+        self.themeBox.blockSignals(False)
+        self.themeBox.currentIndexChanged.connect(self._theme_changed)
         self.localSwitch.blockSignals(True)
         self.localSwitch.setChecked(settings.local_model())
         self.localSwitch.blockSignals(False)
@@ -1032,7 +1047,8 @@ class Overlay:
                           check_update_on=self.updateSwitch.isChecked(),
                           local_model_on=self.localSwitch.isChecked(),
                           local_model_text=self.localModelBox.currentText().strip() or None,
-                          local_base_text=settings.local_base())
+                          local_base_text=settings.local_base(),
+                          theme_text=("dark" if self.themeBox.currentIndex() == 0 else "light"))
         except Exception:
             self._settings_feedback("保存失败，请检查配置文件是否可写后重试。", error=True)
             return
@@ -1104,8 +1120,18 @@ class Overlay:
                 self.localTip.setText(T("点「下载 Ollama」装好、拉一个模型（ollama pull qwen2.5:7b）后回来点「重新检测」。"))
         self.localDownloadButton.setVisible(not result.get("found"))
 
+    def _theme_changed(self, index):
+        """切换主题：先落盘，再提示重启（颜色在构造时就定死了）。"""
+        name = "dark" if index == 0 else "light"
+        try:
+            settings.save(theme_text=name)
+        except Exception:
+            self._settings_feedback("保存失败，请检查配置文件是否可写。", error=True)
+            return
+        self._settings_feedback("主题已保存，重启程序后生效。")
+
     def _settings_feedback(self, text, error=False):
-        color = "#b44832" if error else _GREEN
+        color = theme.P["danger"] if error else _GREEN
         qss = f"BodyLabel {{ color: {color}; background: transparent; }}"
         setCustomStyleSheet(self.settingsFeedback, qss, qss)
         bind(self.settingsFeedback, text)
@@ -1224,7 +1250,7 @@ class Overlay:
 
     def set_status(self, text, kind="idle"):
         colors = {"idle": _MUTED, "busy": _GREEN, "success": _GREEN,
-                  "warning": "#93611d", "error": "#b44832"}
+                  "warning": theme.P["warning_text"], "error": theme.P["danger"]}
         markers = {"idle": "●", "busy": "●", "success": "✓", "warning": "!", "error": "!"}
         qss = f"BodyLabel {{ color: {colors.get(kind, _MUTED)}; background: transparent; }}"
         setCustomStyleSheet(self.status, qss, qss)
@@ -1457,9 +1483,9 @@ class Overlay:
         level = "低" if not valid_score or score <= 3 else ("中" if score <= 6 else "高")
         bind(self.tension, lambda: f"{T(score_label)} {score:.0f}/9 · {T(level)}" if valid_score
              else T(score_label + "待判断"))
-        color = "#996819" if valid_score and score >= 4 else _MUTED   # 低/中/高 与颜色同一条线
+        color = theme.P["warning"] if valid_score and score >= 4 else _MUTED   # 低/中/高 与颜色同一条线
         if valid_score and score >= 7:
-            color = "#b44832"
+            color = theme.P["danger"]
         qss = f"BodyLabel {{ color: {color}; background: transparent; }}"
         setCustomStyleSheet(self.tension, qss, qss)
         self.empty.setVisible(not self.cands)
@@ -1479,7 +1505,7 @@ class Overlay:
         self._scene_ids: list[str] = [s.key for s in scenes.SCENES.values()]
         heading = QHBoxLayout()
         heading.addWidget(_tool(FIF.RETURN, "返回", self._close_profile, self.win))
-        heading.addWidget(_tlabel("角色与档案", 23, "#24382d", True), 1)
+        heading.addWidget(_tlabel("角色与档案", 23, theme.P["heading"], True), 1)
         body.addLayout(heading)
         body.addWidget(_tlabel("这个会话以谁的身份说话，以及对方的档案。保存后下一条消息立刻生效。",
                                12, _MUTED))
@@ -1495,7 +1521,7 @@ class Overlay:
         box = QVBoxLayout(card)
         box.setContentsMargins(16, 16, 16, 16)
         box.setSpacing(8)
-        box.addWidget(_tlabel("我的角色", 16, "#304c3c", True))
+        box.addWidget(_tlabel("我的角色", 16, theme.P["title"], True))
         box.addWidget(_tlabel("改选就绑定到这个会话：以后进这个会话一直用它。", 12, _MUTED))
         self.profileRoleBox = ComboBox()
         self.profileRoleBox.setMinimumWidth(0)
@@ -1559,7 +1585,7 @@ class Overlay:
         box = QVBoxLayout(card)
         box.setContentsMargins(16, 16, 16, 16)
         box.setSpacing(8)
-        box.addWidget(_tlabel("对方档案", 16, "#304c3c", True))
+        box.addWidget(_tlabel("对方档案", 16, theme.P["title"], True))
         self.contactWho = _label("", 12, _MUTED)
         box.addWidget(self.contactWho)
 
@@ -1621,7 +1647,7 @@ class Overlay:
         add_field(box, "备注", self.contactNotes)
 
         # —— 跟进进度 ——
-        box.addWidget(_tlabel("跟进", 14, "#304c3c", True))
+        box.addWidget(_tlabel("跟进", 14, theme.P["title"], True))
         self.followStage = ComboBox()
         self.followStage.setMinimumWidth(0)
         self.followStage.addItems([T("初次接触"), T("已报价"), T("等反馈"),
@@ -1642,8 +1668,8 @@ class Overlay:
         box.addWidget(save_contact)
         box.addWidget(self.contactStatus)
         # —— 画像（自动生成，可改；放在对方档案里，好找）——
-        box.addWidget(_tlabel("画像", 14, "#304c3c", True))
-        self.portraitText = _label("", 12, "#42574a")
+        box.addWidget(_tlabel("画像", 14, theme.P["title"], True))
+        self.portraitText = _label("", 12, theme.P["body"])
         box.addWidget(self.portraitText)
         self.portraitNote = _label("", 11, _MUTED)
         box.addWidget(self.portraitNote)
@@ -1812,8 +1838,8 @@ class Overlay:
         metrics = (result or {}).get("metrics") or {}
 
         conclusion = chat.get("conclusion") or {}
-        color = {"go": _GREEN, "hold": "#996819", "slow": "#996819",
-                 "caution": "#b44832", "stop": "#b44832"}.get(conclusion.get("level"), _MUTED)
+        color = {"go": _GREEN, "hold": theme.P["warning"], "slow": theme.P["warning"],
+                 "caution": theme.P["danger"], "stop": theme.P["danger"]}.get(conclusion.get("level"), _MUTED)
         self.chatVerdict.setText(conclusion.get("text", ""))
         qss = f"BodyLabel {{ color: {color}; background: transparent; font-weight: 600; }}"
         setCustomStyleSheet(self.chatVerdict, qss, qss)
@@ -1833,7 +1859,7 @@ class Overlay:
         self.chatCard.show()
 
         level = risk.get("level") or "低"
-        rcolor = {"低": _GREEN, "中": "#996819", "高": "#b44832"}.get(level, _MUTED)
+        rcolor = {"低": _GREEN, "中": theme.P["warning"], "高": theme.P["danger"]}.get(level, _MUTED)
         self.riskVerdict.setText(f"{level} · {risk.get('disposition', '')}")
         qss2 = f"BodyLabel {{ color: {rcolor}; background: transparent; font-weight: 600; }}"
         setCustomStyleSheet(self.riskVerdict, qss2, qss2)
