@@ -1311,7 +1311,8 @@ class Overlay:
             self._hotkey_filter = _HotkeyFilter(
                 self._hotkey_id, lambda: self.on_autochat_stop and self.on_autochat_stop())
             self.app.installNativeEventFilter(self._hotkey_filter)
-            ok = self.app.user32.RegisterHotKey(int(self.win.winId()), self._hotkey_id, 0x0001 | 0x0002, ord("S"))
+            ok = ctypes.windll.user32.RegisterHotKey(int(self.win.winId()), self._hotkey_id,
+                                                      0x0001 | 0x0002, ord("S"))
             self.log("[热键] Ctrl+Alt+S 注册" + ("成功" if ok else "失败（用面板按钮停止）"))
         except Exception as exc:
             self.log("[热键] 注册异常：" + str(exc)[:60])
