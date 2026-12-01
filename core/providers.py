@@ -36,7 +36,8 @@ JEV_PROVIDERS = {
 # extra：OpenAI 协议下开/关思考模式要额外带的 body 字段，各家不一样；
 #        anthropic / gemini 的思考开关是协议自带的参数，由 llm.py 直接处理，这里给空
 # headers：有的来源要求每个请求带固定头（不含 key）。keep：从「获取模型」结果里留下哪些 id
-_Draft = namedtuple("_Draft", "name protocol base default extra headers keep", defaults=(None, None))
+_Draft = namedtuple("_Draft", "name protocol base default extra headers keep keyless",
+                     defaults=(None, None, False))
 _NONE = lambda on: {}  # noqa: E731 —— 没有思考开关的来源
 # OpenCode Go 用这个头做路由和 prompt cache，缺了直接 400。进程内一个 UUID 就过格式校验
 _OPENCODE_HEADERS = {
@@ -61,6 +62,8 @@ DRAFT_PROVIDERS = {  # 第一个就是默认：DeepSeek 官网直连
                        "deepseek-v4.1-flash", _NONE, _OPENCODE_HEADERS, _opencode_chat),
     "anthropic": _Draft("Anthropic", "anthropic", "https://api.anthropic.com", "", _NONE),
     "gemini": _Draft("Google Gemini", "gemini", "", "", _NONE),
+    "ollama": _Draft("本地 Ollama", "openai", "http://127.0.0.1:11434/v1", "", _NONE,
+                     None, None, True),
     "custom_openai": _Draft("自定义 · OpenAI 兼容", "openai", "", "", _NONE),
     "custom_anthropic": _Draft("自定义 · Anthropic 兼容", "anthropic", "", "", _NONE),
 }

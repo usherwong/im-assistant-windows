@@ -307,7 +307,8 @@ def draft_candidates(messages: list, relationship: str, provider: str = "deepsee
         user += f"\n\n{guidance.strip()}"
     user += _lang_line(messages)  # 语言提示放在最后：模型对最后一句最敏感
     user += ("\n\n输出恰好 3 条候选，JSON 对象 {\"lang\": …, \"replies\": [{\"display\": …, \"send\": …}]}。")
-    key = _api_key(LLM_ENV)  # 起草只有这一把 key，换来源不用重填
+    # 本地 Ollama 走 /v1/chat/completions，不需要 key；别为了它去读环境变量报错
+    key = "ollama" if getattr(spec, "keyless", False) else _api_key(LLM_ENV)
     # 1.2：DeepSeek 自己推荐的闲聊档位，0.8 出来的话太板正
     # max_tokens：三句话本来 400 够，但思考过程也算进 max_tokens，开了思考模式 400 会把答案截断；
     # 双语时一句要写两遍，稍微放宽到 700

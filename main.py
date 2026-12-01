@@ -132,10 +132,19 @@ def analyze_bg(msgs, title, revision, reply_to=None):
         # 只把「对方刚问到的」事实注入起草：命中才算，命中不了就只发人设卡
         said = next((str(t) for who, t, *_ in reversed(msgs) if who == "her"), "")
         facts = roles.match_facts(role, said) if said else []
+        # 本地模型模式：起草走本机 Ollama，判断仍然走 Jev
+        if settings.local_model():
+            draft_provider = "ollama"
+            draft_model = settings.local_model_name() or None
+            draft_base = settings.local_base().rstrip("/") + "/v1"
+        else:
+            draft_provider = settings.draft_provider()
+            draft_model = settings.draft_model() or None
+            draft_base = settings.draft_base_url() or None
         result = analyze(msgs, settings.relationship(), context=settings.context(),
-                         model=settings.draft_model() or None,
-                         provider=settings.draft_provider(),
-                         base_url=settings.draft_base_url() or None,
+                         model=draft_model,
+                         provider=draft_provider,
+                         base_url=draft_base,
                          reply_to=reply_to, style=settings.style(),
                          thinking=settings.thinking(),
                          jev_provider=settings.jev_provider(),

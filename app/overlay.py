@@ -161,6 +161,10 @@ class _Surface(CardWidget):
         return self._normalBackgroundColor()
 
 
+class _Probe(QObject):
+    done = Signal(object)
+
+
 class _Fetched(QObject):
     """取模型列表的后台线程 → 主线程：哪一组（SimpleNamespace）、取回来的模型 id、失败原因（成功是空串）。
     Qt 不让跨线程碰控件，信号是跨线程唯一干净的路。"""
@@ -346,6 +350,8 @@ class Overlay:
         self.win.show()
         if os.environ.get("JEV_OPEN_PROFILE"):  # 调试/截图用：启动就直接进档案页
             QTimer.singleShot(800, self.open_profile)
+        if os.environ.get("JEV_OPEN_SETTINGS"):  # 调试/截图用：启动就直接进设置页
+            QTimer.singleShot(800, self.open_settings)
 
     def dock_to(self, rect):
         """把面板贴到聊天窗口右侧：优先右边，屏幕放不下换左边，再不行贴屏幕右缘；竖直方向跟窗口顶部对齐。
@@ -707,7 +713,39 @@ class Overlay:
         box.addWidget(_tlabel("模型", 16, "#304c3c", True))
         self._fetched = _Fetched()
         self._fetched.done.connect(self._models_fetched)
+        self._ollama_done = _Probe()
+        self._ollama_done.done.connect(self._ollama_found)
         self.jev = self._model_group(box, "判断 · Jev", "jev", providers.JEV_PROVIDERS)
+
+        # —— 本地模型（Ollama）：只替起草，判断仍联网 ——
+        box.addWidget(_tlabel("本地模型（Ollama）", 13))
+        local_row = QHBoxLayout()
+        local_row.addWidget(_tlabel("用本机模型起草", 13), 1)
+        self.localSwitch = SwitchButton()
+        bind(self.localSwitch, "开", "setOnText")
+        bind(self.localSwitch, "关", "setOffText")
+        bind(self.localSwitch, "打开后起草走本机 Ollama；判断仍需要联网的 Jev", "setAccessibleName")
+        local_row.addWidget(self.localSwitch)
+        box.addLayout(local_row)
+        self.localStatus = _label("", 12, _MUTED)
+        box.addWidget(self.localStatus)
+        self.localModelBox = ComboBox()
+        self.localModelBox.setMinimumWidth(0)
+        bind(self.localModelBox, "本机已下载的模型", "setAccessibleName")
+        box.addWidget(self.localModelBox)
+        self.localTip = _label("", 12, _MUTED)
+        box.addWidget(self.localTip)
+        local_btns = QHBoxLayout()
+        self.localDetectButton = PushButton(T("重新检测"))
+        self.localDetectButton.clicked.connect(lambda: self._detect_ollama(show_hint=True))
+        self.localDownloadButton = PushButton(T("下载 Ollama"))
+        self.localDownloadButton.clicked.connect(
+            lambda: QDesktopServices.openUrl(QUrl("https://ollama.com/download")))
+        local_btns.addWidget(self.localDetectButton)
+        local_btns.addWidget(self.localDownloadButton)
+        local_btns.addStretch(1)
+        box.addLayout(local_btns)
+        self.localSwitch.checkedChanged.connect(self._local_switch_changed)
         box.addWidget(self._hint(
             "判断意图、紧张度，并给三条候选排序。两家给的是同一个 Jev，必填。"
         ))
@@ -945,6 +983,10 @@ class Overlay:
         self._set_group(self.draft, settings.draft_provider(), settings.draft_model())
         self.baseEdit.setText(settings.draft_base_url())
         self.thinkingSwitch.setChecked(settings.thinking())
+        self.localSwitch.blockSignals(True)
+        self.localSwitch.setChecked(settings.local_model())
+        self.localSwitch.blockSignals(False)
+        self._detect_ollama()  # 每次都探一下：装没装、装了几个模型，一眼能看到
         self.updateSwitch.setChecked(settings.check_update())
         self.set_debug_switch(settings.debug_view())  # 屏蔽信号地拨，别在加载时开关一遍窗口
         self._sync_model_fields()  # 上面屏蔽了信号，这里补一次
@@ -987,7 +1029,10 @@ class Overlay:
                           reply_target_on=self.targetSwitch.isChecked(),
                           style_text=self.styleEdit.text().strip(),
                           thinking_on=self.thinkingSwitch.isChecked(),
-                          check_update_on=self.updateSwitch.isChecked())
+                          check_update_on=self.updateSwitch.isChecked(),
+                          local_model_on=self.localSwitch.isChecked(),
+                          local_model_text=self.localModelBox.currentText().strip() or None,
+                          local_base_text=settings.local_base())
         except Exception:
             self._settings_feedback("保存失败，请检查配置文件是否可写后重试。", error=True)
             return
@@ -1010,6 +1055,54 @@ class Overlay:
         self.debugSwitch.blockSignals(True)
         self.debugSwitch.setChecked(on)
         self.debugSwitch.blockSignals(False)
+
+    # ── 本地模型（Ollama）────────────────────────────────────────────────
+    def _local_switch_changed(self, on):
+        """拨开关：立刻落盘（跟调试视图一样不等「保存设置」），并检测一次。"""
+        try:
+            settings.save(local_model_on=on,
+                          local_model_text=self.localModelBox.currentText().strip() or None)
+        except Exception:
+            self._settings_feedback("保存失败，请检查配置文件是否可写。", error=True)
+        if on:
+            self._detect_ollama(show_hint=True)
+
+    def _detect_ollama(self, show_hint=False):
+        """后台探测 11434，免得界面卡住。"""
+        self.localStatus.setText(T("正在检测本机 Ollama…"))
+        self.localDetectButton.setEnabled(False)
+        thread = threading.Thread(target=self._ollama_probe, daemon=True)
+        thread.start()
+
+    def _ollama_probe(self):
+        try:
+            from app import ollama as ollama_mod
+            result = ollama_mod.probe(settings.local_base())
+        except Exception as exc:  # 探测本身不该把界面搞崩
+            result = {"found": False, "models": [], "binary": "", "error": str(exc)[:60]}
+        self._ollama_done.done.emit(result)
+
+    def _ollama_found(self, result):
+        self.localDetectButton.setEnabled(True)
+        models = list(result.get("models") or [])
+        if result.get("found"):
+            version = result.get("version") or ""
+            self.localStatus.setText(T("已检测到本机 Ollama") + (f" {version}" if version else ""))
+            self.localModelBox.clear()
+            self.localModelBox.addItems(models)
+            current = settings.local_model_name()
+            if current in models:
+                self.localModelBox.setCurrentIndex(models.index(current))
+            self.localTip.setText("" if models else f"{T('还没有下载模型，先在命令行跑：')} ollama pull qwen2.5:7b")
+        else:
+            binary = result.get("binary") or ""
+            if binary:
+                self.localStatus.setText(T("装了 Ollama 但没在运行：") + binary)
+                self.localTip.setText(T("打开 Ollama 应用（或命令行跑 ollama serve）后点「重新检测」。"))
+            else:
+                self.localStatus.setText(T("没有检测到本机 Ollama"))
+                self.localTip.setText(T("点「下载 Ollama」装好、拉一个模型（ollama pull qwen2.5:7b）后回来点「重新检测」。"))
+        self.localDownloadButton.setVisible(not result.get("found"))
 
     def _settings_feedback(self, text, error=False):
         color = "#b44832" if error else _GREEN

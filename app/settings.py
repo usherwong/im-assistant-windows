@@ -96,6 +96,19 @@ def language() -> str:
     """配置中选择的界面语言；启动环境变量的覆盖由 i18n 处理。"""
     return str(_read("lang") or "zh").strip().lower()
 
+def local_model() -> bool:
+    """用本机 Ollama 起草？（判断仍走 Jev）"""
+    return bool(_read("local_model", False))
+
+
+def local_model_name() -> str:
+    return str(_read("local_model_name") or "")
+
+
+def local_base() -> str:
+    return str(_read("local_base") or "http://127.0.0.1:11434")
+
+
 def jev_provider() -> str:
     """判断模型走哪家：openrouter（默认）或 typesafe 直连。"""
     v = _read("jev_provider")
@@ -203,7 +216,8 @@ def save(relationship_text: str | None = None, context_n: int | None = None, *,
          draft_base_url_text: str | None = None, reply_target_on: bool | None = None,
          style_text: str | None = None, thinking_on: bool | None = None,
          check_update_on: bool | None = None, debug_view_on: bool | None = None,
-         lang_text: str | None = None) -> None:
+         lang_text: str | None = None, local_model_on: bool | None = None,
+         local_model_text: str | None = None, local_base_text: str | None = None) -> None:
     """每个参数为空/None = 保留当前值。两把 key 写进程环境 + HKCU\\Environment，不写任何文件。"""
     jev = jev_provider_text if jev_provider_text in JEV_PROVIDERS else jev_provider()
     draft = draft_provider_text if draft_provider_text in DRAFT_PROVIDERS else draft_provider()
@@ -229,6 +243,9 @@ def save(relationship_text: str | None = None, context_n: int | None = None, *,
         "jev_provider": jev, "jev_model": keep(jev_model_text, "jev_model"),
         "draft_provider": draft, "draft_model": keep(draft_model_text, "draft_model"),
         "draft_base_url": keep(draft_base_url_text, "draft_base_url"),
+        "local_model": flag(local_model_on, local_model),
+        "local_model_name": keep(local_model_text, "local_model_name"),
+        "local_base": keep(local_base_text, "local_base") or "http://127.0.0.1:11434",
         "reply_target": flag(reply_target_on, reply_target),
         "thinking": flag(thinking_on, thinking),
         "check_update": flag(check_update_on, check_update),
