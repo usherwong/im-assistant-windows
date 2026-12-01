@@ -26,6 +26,7 @@ from core.summary import summarize, to_text
 from core.judgement import assess
 from core import netutil
 from core.portrait import to_text as portrait_text, update_portrait
+from core import psych_deep
 import os
 from app.i18n import T
 
@@ -309,6 +310,8 @@ summary_busy = set()    # 正在总结的会话（防止连点）
 summary_results = queue.Queue()
 portrait_results = queue.Queue()
 portrait_busy = set()
+psych_results = queue.Queue()
+psych_busy = set()
 
 
 def start_summary(title):
@@ -403,6 +406,36 @@ def _maybe_auto_portrait():
     start_portrait(title)
 
 
+def start_psych_deep(title):
+    """深度解读：把这一轮的心理证据喂给模型，后台跑。"""
+    if not title or title in psych_busy:
+        return
+    result = chat_of(title).get("result") or {}
+    psych = result.get("psych") or {}
+    if not psych:
+        ov.set_status(T("还没有心理证据，等一条新消息再解读"), "warning")
+        return
+    if settings.local_model():
+        provider = "ollama"
+        model = settings.local_model_name() or None
+        base = settings.local_base().rstrip("/") + "/v1"
+    else:
+        provider = settings.draft_provider()
+        model = settings.draft_model() or None
+        base = settings.draft_base_url() or None
+    psych_busy.add(title)
+    ov.set_psych_deep_busy(title, True)
+
+    def run():
+        try:
+            data = psych_deep.deep(psych, provider=provider, model=model, base_url=base)
+            psych_results.put(("ok", title, psych_deep.to_text(data)))
+        except Exception as exc:
+            psych_results.put(("err", title, f"{exc}{netutil.explain(exc)}"))
+
+    threading.Thread(target=run, daemon=True).start()
+
+
 def tick():
     try:
         dock()
@@ -445,6 +478,14 @@ def tick():
                 ov.show_portrait(title, portrait_text(payload), payload.get("updated_at", ""))
             elif title == ov.current_chat():
                 ov.set_status(f"{T('画像更新失败')}：{payload}", "warning")
+        while not psych_results.empty():
+            kind, title, payload = psych_results.get()
+            psych_busy.discard(title)
+            ov.set_psych_deep_busy(title, False)
+            if kind == "ok":
+                ov.show_psych_deep(title, payload)
+            else:
+                ov.show_psych_deep(title, T("解读失败：") + str(payload)[:80])
         _maybe_auto_portrait()
         while not summary_results.empty():
             kind, title, payload, revision = summary_results.get()
@@ -473,7 +514,7 @@ if __name__ == "__main__":  # Windows 的 spawn 会让子进程重新执行本�
     docked = None  # 上次贴靠用的窗口矩形；窗口没动就不用重新贴
     ov = Overlay(on_fill=fill_reply, on_toggle_capture=on_toggle_capture,
                  on_target_change=on_target_change, on_toggle_debug=set_debug,
-                 on_language_changed=on_language_changed, on_summary=start_summary, on_portrait=start_portrait,
+                 on_language_changed=on_language_changed, on_summary=start_summary, on_portrait=start_portrait, on_psych_deep=start_psych_deep,
                  result_of=lambda t: chats.get(t, {}).get("result"))
     ov.log("[网络] " + net_msg)
     try:

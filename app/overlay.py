@@ -8,8 +8,9 @@ from urllib.parse import quote
 from math import isfinite
 from types import SimpleNamespace
 
-from PySide6.QtCore import QObject, QPoint, QSize, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QColor, QDesktopServices, QFont, QPixmap
+from PySide6.QtCore import QObject, QPoint, QPointF, QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import (QColor, QDesktopServices, QFont, QPainter, QPainterPath,
+                           QPen, QPixmap)
 from PySide6.QtWidgets import (
     QApplication, QFrame, QHBoxLayout, QLabel, QPushButton, QSizeGrip, QSizePolicy,
     QStackedWidget, QVBoxLayout, QWidget,
@@ -40,6 +41,47 @@ def _choice(answers, name, scene=None):
     """按题集取选项的中文标签：亲密关系用 CHOICE_LABELS，招聘/职场用各自题集的标签表。"""
     labels = (getattr(scene, "labels", None) or CHOICE_LABELS).get(name) or {}
     return T(labels.get((answers.get(name) or {}).get("choice"), "暂未判断"))
+
+
+class _Sparkline(QWidget):
+    """温度趋势：一条折线，不依赖字体里的方块字符。"""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._values: list[float] = []
+        self.setFixedHeight(36)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+
+    def setValues(self, values):
+        self._values = [float(v) for v in (values or [])]
+        self.update()
+
+    def paintEvent(self, event):
+        values = self._values
+        if len(values) < 2:
+            return
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        width, height = self.width(), self.height()
+        base = height - 6
+        painter.setPen(QPen(QColor(theme.P["border"]), 1))
+        painter.drawLine(0, base, width, base)
+        path = QPainterPath()
+        last_x = last_y = 0.0
+        for index, value in enumerate(values):
+            x = width * index / (len(values) - 1)
+            ratio = max(0.0, min(100.0, value)) / 100.0
+            y = 4 + (base - 6) * (1 - ratio)
+            if index == 0:
+                path.moveTo(x, y)
+            else:
+                path.lineTo(x, y)
+            last_x, last_y = x, y
+        painter.setPen(QPen(QColor(theme.P["accent"]), 2))
+        painter.drawPath(path)
+        painter.setBrush(QColor(theme.P["accent"]))
+        painter.setPen(QPen(QColor(theme.P["accent"]), 1))
+        painter.drawEllipse(QPointF(last_x, last_y), 2.6, 2.6)
 
 
 class _FitCombo(ComboBox):
@@ -206,7 +248,7 @@ class _ReplyCard(_Surface):
 class Overlay:
     def __init__(self, on_fill, on_toggle_capture=None, on_target_change=None, result_of=None,
                  on_toggle_debug=None, on_language_changed=None, on_summary=None,
-                 on_portrait=None):
+                 on_portrait=None, on_psych_deep=None):
         """result_of(会话名) → 那个会话上次的结果或 None；切着看别的会话时用它把旧结果放回来。
         on_target_change(会话名, 人名) → 用户在群里挑了回复对象。
         on_toggle_debug(开不开) → 开关调试视图那个独立窗口。
@@ -221,6 +263,8 @@ class Overlay:
         self.on_toggle_debug = on_toggle_debug
         self.on_language_changed = on_language_changed
         self.on_summary = on_summary
+        self.on_portrait = on_portrait
+        self.on_psych_deep = on_psych_deep
         self._summaries = {}   # {会话名: 五段文本}
         self._summary_stale = set()  # 有了新消息、但总结还没重算的会话
         self._summary_busy = set()   # 正在总结的会话
@@ -538,8 +582,12 @@ class Overlay:
 
         # ── 心理博弈（看人）放在研判（看事）上面 ──
         self.psychCard, self.psychVerdict, self.psychChips, self.psychWhy = _judge_card("心理博弈")
-        self.psychTrend = _label("", 11, theme.P["muted"])
+        self.psychTrend = _Sparkline()
         self.psychCard.layout().addWidget(self.psychTrend)
+        self.psychDeepButton = PushButton(T("深度解读"))
+        self.psychDeepButton.setFixedHeight(26)
+        self.psychDeepButton.clicked.connect(self._on_psych_deep)
+        self.psychCard.layout().addWidget(self.psychDeepButton)
 
         self.chatCard, self.chatVerdict, self.chatChips, self.chatWhy = _judge_card("聊天研判")
         self.riskCard, self.riskVerdict, self.riskItems, self.riskWhy = _judge_card("安防干警")
@@ -1797,6 +1845,25 @@ class Overlay:
         self.contactStatus.setText(T("已保存"))
 
     # ── 研判（M6）────────────────────────────────────────────────────────
+    def _on_psych_deep(self):
+        if self.on_psych_deep:
+            self.on_psych_deep(self.current_chat())
+
+    def set_psych_deep_busy(self, chat, busy):
+        if chat != self.current_chat():
+            return
+        self.psychDeepButton.setEnabled(not busy)
+        self.psychDeepButton.setText(T("解读中…") if busy else T("深度解读"))
+
+    def show_psych_deep(self, chat, text):
+        """深度解读接在证据/建议后面，不动上面的指标。"""
+        if chat != self.current_chat():
+            return
+        current = self.psychWhy.text()
+        marker = "\n" + T("解读") + "："
+        base = current.split(marker)[0]
+        self.psychWhy.setText(base + marker + (text or T("解读失败，稍后再试")))
+
     def _render_psych(self, result):
         psy = (result or {}).get("psych") or {}
         if not psy:
@@ -1812,10 +1879,13 @@ class Overlay:
             f"{T('热情')} {psy['enthusiasm']} ｜ {T('主动')} {psy['initiative']} ｜ "
             f"{T('语气')} {psy['distance']} ｜ {T('情绪')} {psy['valence']} ｜ "
             f"{T('迟疑')} {psy['hesitation']}")
-        blocks = "▁▂▃▄▅▆▇█"
         trend = psy.get("trend") or []
-        spark = "".join(blocks[min(7, max(0, int(v / 100 * 7)))] for v in trend)
-        self.psychTrend.setText((T("温度趋势") + " " + spark) if spark else "")
+        self.psychTrend.setValues(trend)
+        direction = ""
+        if len(trend) >= 2:
+            delta = trend[-1] - trend[0]
+            direction = (" ↑ " + T("转热")) if delta >= 8 else ((" ↓ " + T("转冷")) if delta <= -8 else (" → " + T("持平")))
+        self.psychChips.setText(self.psychChips.text() + (("   " + T("温度") + direction) if direction else ""))
         lines = [f"· 「{item['text']}」—— {item['read']}" for item in (psy.get("evidence") or [])]
         if psy.get("advice"):
             lines.append(T("建议") + "：" + "；".join(psy["advice"]))
