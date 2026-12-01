@@ -24,6 +24,7 @@ from core.engine import analyze
 from core import scenes
 from core.summary import summarize, to_text
 from core.judgement import assess
+from core import netutil
 from core.portrait import to_text as portrait_text, update_portrait
 import os
 from app.i18n import T
@@ -158,7 +159,7 @@ def analyze_bg(msgs, title, revision, reply_to=None):
         result["judgement"] = assess(result.get("answers") or {}, local, scenes.for_role(role))
         results.put(("ok", result, title, revision))
     except Exception as e:
-        results.put(("err", f"{T('分析失败: ')}{e}", title, revision))
+        results.put(("err", f"{T('分析失败: ')}{e}{netutil.explain(e)}", title, revision))
 
 
 def check_update_bg():

@@ -17,9 +17,11 @@ import urllib.request
 from typing import NoReturn
 
 try:  # 当模块导入 / 当脚本直接跑 都能用
+    from . import netutil
     from .providers import (ENV_VARS, JEV_ENV, JEV_PROVIDERS, LEGACY,
                             OPENROUTER_DECISIONS, OPENROUTER_KEY_URL, TYPESAFE_BASE)
 except ImportError:
+    import netutil
     from providers import (ENV_VARS, JEV_ENV, JEV_PROVIDERS, LEGACY,
                            OPENROUTER_DECISIONS, OPENROUTER_KEY_URL, TYPESAFE_BASE)
 
@@ -95,9 +97,22 @@ def ask(state: dict, questions: dict, timeout: float = 20,
     spec = JEV_PROVIDERS.get(provider) or JEV_PROVIDERS["openrouter"]
     key = _api_key(JEV_ENV)  # 两家共用同一把 key，换来源不用重填
     model = model or spec.default
-    if provider == "typesafe":
-        return _ask_typesafe(state, questions, key, model, timeout)
-    return _ask_openrouter(state, questions, key, model, timeout)
+    call = ((lambda: _ask_typesafe(state, questions, key, model, timeout))
+            if provider == "typesafe"
+            else (lambda: _ask_openrouter(state, questions, key, model, timeout)))
+    try:
+        return call()
+    except Exception as exc:
+        # 代理端口在、节点却挂了：清掉代理直连（TUN）再试一次，不行就把原错误抛回去
+        if not (netutil.has_proxy() and netutil.is_network_error(exc)
+                and netutil.should_retry()):
+            raise
+        with netutil.without_proxy():
+            try:
+                return call()
+            except Exception:
+                netutil.note_retry_failed()
+                raise
 
 
 def _answer(answer) -> dict:

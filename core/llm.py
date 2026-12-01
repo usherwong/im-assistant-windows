@@ -10,8 +10,10 @@ SDK 都在函数里 import：桌面端一次只用到其中一家，启动时没
 from __future__ import annotations
 
 try:  # 当模块导入 / 当脚本直接跑 都能用
+    from . import netutil
     from .jev_client import JevError, _fail
 except ImportError:
+    import netutil
     from jev_client import JevError, _fail
 
 # Anthropic 开思考模式时的预算：起草三句话用不上更多；max_tokens 必须比它大，下面会兜住
@@ -34,14 +36,28 @@ def chat(protocol: str, base_url: str | None, api_key: str, model: str, system: 
     thinking: 思考模式。OpenAI 协议没有统一字段，各家自己的开关由调用方经 extra_body 带进来；
               anthropic / gemini 是协议自带的参数，这里直接处理。
     """
-    if protocol == "anthropic":
-        return _anthropic(base_url, api_key, model, system, user_turns,
-                          temperature, max_tokens, thinking, timeout)
-    if protocol == "gemini":
-        return _gemini(base_url, api_key, model, system, user_turns,
-                       temperature, max_tokens, thinking, timeout)
-    return _openai(base_url, api_key, model, system, user_turns,
-                   temperature, max_tokens, extra_body, headers, timeout)
+    def _run():
+        if protocol == "anthropic":
+            return _anthropic(base_url, api_key, model, system, user_turns,
+                              temperature, max_tokens, thinking, timeout)
+        if protocol == "gemini":
+            return _gemini(base_url, api_key, model, system, user_turns,
+                           temperature, max_tokens, thinking, timeout)
+        return _openai(base_url, api_key, model, system, user_turns,
+                       temperature, max_tokens, extra_body, headers, timeout)
+
+    try:
+        return _run()
+    except Exception as exc:
+        # 代理端口在、节点却挂了：清掉代理直连（TUN）再试一次；一次不通就不再试
+        if not (netutil.has_proxy() and netutil.is_network_error(exc) and netutil.should_retry()):
+            raise
+        with netutil.without_proxy():
+            try:
+                return _run()
+            except Exception:
+                netutil.note_retry_failed()
+                raise
 
 
 def _openai(base_url, api_key, model, system, user_turns, temperature, max_tokens,
