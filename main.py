@@ -15,7 +15,7 @@ import traceback
 from collections import deque
 from datetime import datetime
 
-from app import contacts, metrics, net, roles, settings, update, worker
+from app import contacts, metrics, net, psych, roles, settings, update, worker
 from app.capture import dpi_aware, find_chat_hwnd, integrity_rid, window_rect
 from app.fill import fill
 from app.overlay import Overlay
@@ -157,6 +157,11 @@ def analyze_bg(msgs, title, revision, reply_to=None):
         local = metrics.summarize(msgs, times[-len(msgs):] if len(times) >= len(msgs) else times)
         result["metrics"] = local
         result["judgement"] = assess(result.get("answers") or {}, local, scenes.for_role(role))
+        # 心理博弈：纯本地词表 + 指标，不发请求、不花钱
+        try:
+            result["psych"] = psych.analyze(msgs, times)
+        except Exception:
+            result["psych"] = {}
         results.put(("ok", result, title, revision))
     except Exception as e:
         results.put(("err", f"{T('分析失败: ')}{e}{netutil.explain(e)}", title, revision))

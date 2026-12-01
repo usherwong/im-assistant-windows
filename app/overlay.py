@@ -536,6 +536,11 @@ class Overlay:
             card.hide()
             return card, verdict, detail, note
 
+        # ── 心理博弈（看人）放在研判（看事）上面 ──
+        self.psychCard, self.psychVerdict, self.psychChips, self.psychWhy = _judge_card("心理博弈")
+        self.psychTrend = _label("", 11, theme.P["muted"])
+        self.psychCard.layout().addWidget(self.psychTrend)
+
         self.chatCard, self.chatVerdict, self.chatChips, self.chatWhy = _judge_card("聊天研判")
         self.riskCard, self.riskVerdict, self.riskItems, self.riskWhy = _judge_card("安防干警")
 
@@ -1382,6 +1387,7 @@ class Overlay:
             self._clear_cards()
             self.chatCard.hide()
             self.riskCard.hide()
+            self.psychCard.hide()
             self.insight.hide()
             self.referenceNote.hide()
             self.empty.show()
@@ -1398,6 +1404,7 @@ class Overlay:
         self._current = bool(self.cands)
         self._clear_cards()
         self._render_judgement(result)
+        self._render_psych(result)
         self.sends = list(result.get("sends") or [])   # 真正发出去的文本（对方语言）；旧结果没有就退回 display
         best = result.get("best_index", 0)
         if best not in range(len(self.cands)):
@@ -1790,6 +1797,31 @@ class Overlay:
         self.contactStatus.setText(T("已保存"))
 
     # ── 研判（M6）────────────────────────────────────────────────────────
+    def _render_psych(self, result):
+        psy = (result or {}).get("psych") or {}
+        if not psy:
+            self.psychCard.hide()
+            return
+        position = psy.get("position", "")
+        color = {"推进": theme.P["green"], "回避": theme.P["danger"],
+                 "主导": theme.P["accent"]}.get(position, theme.P["warning"])
+        self.psychVerdict.setText(position)
+        qss = f"BodyLabel {{ color: {color}; background: transparent; font-weight: 600; }}"
+        setCustomStyleSheet(self.psychVerdict, qss, qss)
+        self.psychChips.setText(
+            f"{T('热情')} {psy['enthusiasm']} ｜ {T('主动')} {psy['initiative']} ｜ "
+            f"{T('语气')} {psy['distance']} ｜ {T('情绪')} {psy['valence']} ｜ "
+            f"{T('迟疑')} {psy['hesitation']}")
+        blocks = "▁▂▃▄▅▆▇█"
+        trend = psy.get("trend") or []
+        spark = "".join(blocks[min(7, max(0, int(v / 100 * 7)))] for v in trend)
+        self.psychTrend.setText((T("温度趋势") + " " + spark) if spark else "")
+        lines = [f"· 「{item['text']}」—— {item['read']}" for item in (psy.get("evidence") or [])]
+        if psy.get("advice"):
+            lines.append(T("建议") + "：" + "；".join(psy["advice"]))
+        self.psychWhy.setText("\n".join(lines))
+        self.psychCard.show()
+
     def _render_judgement(self, result):
         judge = (result or {}).get("judgement") or {}
         chat = judge.get("chat") or {}
