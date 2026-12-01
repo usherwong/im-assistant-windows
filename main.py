@@ -16,6 +16,7 @@ from collections import deque
 from datetime import datetime
 
 from PySide6.QtCore import QTimer
+from PySide6.QtWidgets import QMessageBox
 from app import archive, autochat as autochat_mod, contacts, metrics, net, psych, roles, settings, update, worker
 from app.capture import dpi_aware, find_chat_hwnd, integrity_rid, window_rect
 from app.fill import fill, press_enter
@@ -478,23 +479,27 @@ def _open_chat_from_archive(chat_key):
 
 def start_autochat(topic, limit, unit, pace):
     """开启自主聊天：先确认会话，再要一次确认，然后开始跑。"""
-    chat = ov.current_chat()
-    if not state.get("hwnd"):
-        ov.set_status(T("还没找到聊天窗口，先打开聊天软件"), "warning")
-        return
-    if not chat:
-        ov.set_status(T("还没识别到会话"), "warning")
-        return
-    answer = QMessageBox.question(
-        ov.win, T("自主聊天"),
-        T("接下来会自动发送到「{chat}」，最多 {n} {unit}。\n发送前会按人的节奏等待，"
-          "随时可以按 Ctrl+Alt+S 停止。\n\n确定开始吗？").format(chat=chat, n=limit, unit=unit),
-        QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
-    if answer != QMessageBox.Yes:
-        return
-    autochat.start(chat, topic, limit, unit, pace)
-    ov.set_autochat_running(True, T("自主聊天中") + " · " + autochat.summary())
-    ov.set_status(T("自主聊天已开始"), "success")
+    try:
+        chat = ov.current_chat()
+        if not state.get("hwnd"):
+            ov.set_status(T("还没找到聊天窗口，先打开聊天软件"), "warning")
+            return
+        if not chat:
+            ov.set_status(T("还没识别到会话"), "warning")
+            return
+        answer = QMessageBox.question(
+            ov.win, T("自主聊天"),
+            T("接下来会自动发送到「{chat}」，最多 {n} {unit}。\n发送前会按人的节奏等待，"
+              "随时可以按 Ctrl+Alt+S 停止。\n\n确定开始吗？").format(chat=chat, n=limit, unit=unit),
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+        if answer != QMessageBox.Yes:
+            return
+        autochat.start(chat, topic, limit, unit, pace)
+        ov.set_autochat_running(True, T("自主聊天中") + " · " + autochat.summary())
+        ov.set_status(T("自主聊天已开始"), "success")
+    except Exception as exc:
+        ov.set_status(T("自主聊天开不起来：") + str(exc)[:80], "error")
+        ov.log("[自主聊天] 启动失败：" + str(exc)[:120])
 
 
 def stop_autochat(reason=""):
@@ -632,6 +637,8 @@ if __name__ == "__main__":  # Windows 的 spawn 会让子进程重新执行本�
     ov.set_archive_count(_archive_count())
     if os.environ.get("JEV_AUTOCHAT"):  # 调试/截图用：启动就展开自主聊天配置卡
         QTimer.singleShot(700, lambda: ov.autoSwitch.setChecked(True))
+    if os.environ.get("JEV_TEST_AUTOSTART"):  # 调试用：直接走一遍 start_autochat
+        QTimer.singleShot(1500, lambda: start_autochat("测试主题", 2, "条", "自然"))
     if os.environ.get("JEV_OPEN_ARCHIVE"):  # 调试/截图用：启动就打开档案窗口
         QTimer.singleShot(900, toggle_archive)
     try:
