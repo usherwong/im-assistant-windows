@@ -480,6 +480,15 @@ def _open_chat_from_archive(chat_key):
         ov.set_status(f"{T('已切到')} {title}", "idle")
 
 
+def _send_text(result):
+    """真正要发出去的文本：用 sends（对方语言），不是 candidates（界面显示用）。"""
+    sends = result.get("sends") or []
+    idx = result.get("best_index") or 0
+    if sends:
+        return sends[idx] if 0 <= idx < len(sends) else sends[0]
+    return result.get("best_reply") or ""
+
+
 def _chat_key(name):
     """会话名比对用的键：去掉不可见字符（Telegram 标题常带 \u200e）、空白，忽略大小写。"""
     text = str(name or "")
@@ -554,14 +563,14 @@ def _autochat_tick():
         hist = info.get("history") or []
         result = info.get("result") or {}
         last = hist[-1] if hist else None
-        if last and last[0] == "her" and result.get("best_reply"):
+        if last and last[0] == "her" and _send_text(result):
             marker = f"{len(hist)}|{str(last[1])[:30]}"
             if marker != autochat.marker:
                 autochat.marker = marker
-                wait = autochat.schedule(result["best_reply"], len(str(last[1])))
+                wait = autochat.schedule(_send_text(result), len(str(last[1])))
                 ov.update_autochat(T("自主聊天中") + f" · {autochat.summary()} · "
                                    + T("下一句约") + f" {wait:.0f}s")
-                ov.log(f"[自主聊天] 排期 {wait:.0f}s：{str(result['best_reply'])[:30]}")
+                ov.log(f"[自主聊天] 排期 {wait:.0f}s：{autochat.pending[:30]}")
     if not autochat.ready():
         return
     text = autochat.take()
@@ -613,7 +622,7 @@ def tick():
                     if _chat_key(title) == _chat_key(autochat.chat):
                         her = next((str(t) for who, t, *_ in reversed(chat_of(title)["history"])
                                     if who == "her"), "")
-                        wait = autochat.schedule(r["best_reply"], len(her))
+                        wait = autochat.schedule(_send_text(r), len(her))
                         ov.update_autochat(T("自主聊天中") + f" · {autochat.summary()} · "
                                            + T("下一句约") + f" {wait:.0f}s")
                         ov.log(f"[自主聊天] 排期 {wait:.0f}s：{r['best_reply'][:30]}")
