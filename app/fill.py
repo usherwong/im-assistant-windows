@@ -104,6 +104,27 @@ def _activate(hwnd):
     return u32.GetForegroundWindow() == hwnd
 
 
+
+def press_enter(hwnd) -> None:
+    """把输入框里的内容发出去：只在前台确实是这个窗口时按回车。
+
+    B 模式（自主聊天）用。任何一步对不上都抛错，让调用方停掉，绝不"盲按"。
+    """
+    if not hwnd or not u32.IsWindow(hwnd):
+        raise RuntimeError("聊天窗口不在了")
+    if not u32.IsWindowVisible(hwnd):
+        raise RuntimeError("聊天窗口不可见（最小化或被隐藏）")
+    if u32.GetForegroundWindow() != hwnd:
+        if not _activate(hwnd):
+            raise RuntimeError("聊天窗口没能切到前台，先不发送")
+        time.sleep(0.2)
+        if u32.GetForegroundWindow() != hwnd:
+            raise RuntimeError("聊天窗口不是前台窗口，先不发送")
+    u32.keybd_event(0x0D, 0, 0, 0)   # Enter
+    time.sleep(0.05)
+    u32.keybd_event(0x0D, 0, 2, 0)
+    _log(f"press_enter hwnd={hwnd:#x}")
+
 def fill(hwnd, area, text, app=None):
     """area = 消息区 (x0, y0, x1, y1)；输入框就在底线 y1 下面。
     app 只提供落点偏移（微信 60/40，Telegram 200/34：它的输入条左边先是附件按钮，

@@ -8,7 +8,8 @@ from urllib.parse import quote
 from math import isfinite
 from types import SimpleNamespace
 
-from PySide6.QtCore import QObject, QPoint, QPointF, QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import (QAbstractNativeEventFilter, QObject, QPoint, QPointF,
+                            QSize, Qt, QTimer, QUrl, Signal)
 from PySide6.QtGui import (QColor, QDesktopServices, QFont, QIcon, QPainter, QPainterPath,
                            QPen, QPixmap)
 from PySide6.QtWidgets import (
@@ -47,6 +48,32 @@ def _choice(answers, name, scene=None):
     """按题集取选项的中文标签：亲密关系用 CHOICE_LABELS，招聘/职场用各自题集的标签表。"""
     labels = (getattr(scene, "labels", None) or CHOICE_LABELS).get(name) or {}
     return T(labels.get((answers.get(name) or {}).get("choice"), "暂未判断"))
+
+
+class _HotkeyFilter(QAbstractNativeEventFilter):
+    """WM_HOTKEY → 回调。只认我们自己注册的那个 id。"""
+
+    def __init__(self, hotkey_id: int, callback):
+        super().__init__()
+        self._id = hotkey_id
+        self._callback = callback
+
+    def nativeEventFilter(self, event_type, message):
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            class MSG(ctypes.Structure):
+                _fields_ = [("hwnd", wintypes.HWND), ("message", wintypes.UINT),
+                            ("wParam", wintypes.WPARAM), ("lParam", wintypes.LPARAM),
+                            ("time", wintypes.DWORD), ("x", wintypes.LONG), ("y", wintypes.LONG)]
+
+            msg = ctypes.cast(int(message), ctypes.POINTER(MSG)).contents
+            if msg.message == 0x0312 and int(msg.wParam) == self._id:  # WM_HOTKEY
+                self._callback()
+        except Exception:
+            pass
+        return False, 0
 
 
 class _Sparkline(QWidget):
@@ -254,7 +281,8 @@ class _ReplyCard(_Surface):
 class Overlay:
     def __init__(self, on_fill, on_toggle_capture=None, on_target_change=None, result_of=None,
                  on_toggle_debug=None, on_language_changed=None, on_summary=None,
-                 on_portrait=None, on_psych_deep=None, on_archive=None):
+                 on_portrait=None, on_psych_deep=None, on_archive=None,
+                 on_autochat_start=None, on_autochat_stop=None):
         """result_of(会话名) → 那个会话上次的结果或 None；切着看别的会话时用它把旧结果放回来。
         on_target_change(会话名, 人名) → 用户在群里挑了回复对象。
         on_toggle_debug(开不开) → 开关调试视图那个独立窗口。
@@ -274,6 +302,8 @@ class Overlay:
         self.on_portrait = on_portrait
         self.on_psych_deep = on_psych_deep
         self.on_archive = on_archive
+        self.on_autochat_start = on_autochat_start
+        self.on_autochat_stop = on_autochat_stop
         self._summaries = {}   # {会话名: 五段文本}
         self._summary_stale = set()  # 有了新消息、但总结还没重算的会话
         self._summary_busy = set()   # 正在总结的会话
@@ -376,6 +406,7 @@ class Overlay:
         self.set_status("等待新消息" if settings.has_key() else "需要配置模型",
                         "idle" if settings.has_key() else "warning")
         self.win.show()
+        self._install_hotkey()
         if os.environ.get("JEV_OPEN_PROFILE"):  # 调试/截图用：启动就直接进档案页
             QTimer.singleShot(800, self.open_profile)
         if os.environ.get("JEV_OPEN_SETTINGS"):  # 调试/截图用：启动就直接进设置页
@@ -447,6 +478,63 @@ class Overlay:
         self.updated.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         heading.addWidget(self.updated)
         body.addLayout(heading)
+
+        # ── 自主聊天：标题右侧开关，打开后内联展开配置卡 ──
+        auto_row = QHBoxLayout()
+        auto_row.addWidget(_tlabel("自主聊天", 12, _MUTED), 1)
+        self.autoSwitch = SwitchButton()
+        bind(self.autoSwitch, "开", "setOnText")
+        bind(self.autoSwitch, "关", "setOffText")
+        bind(self.autoSwitch, "打开后围绕主题自动回复（会自动发送）", "setAccessibleName")
+        auto_row.addWidget(self.autoSwitch)
+        body.addLayout(auto_row)
+
+        self.autoCard = _Surface()
+        abox = QVBoxLayout(self.autoCard)
+        abox.setContentsMargins(14, 12, 14, 12)
+        abox.setSpacing(8)
+        abox.addWidget(_tlabel("本轮主题", 12, _MUTED))
+        self.autoTopic = LineEdit()
+        bind(self.autoTopic, "例如：聊聊新能源行业的机会", "setPlaceholderText")
+        abox.addWidget(self.autoTopic)
+        limit_row = QHBoxLayout()
+        limit_row.addWidget(_tlabel("上限", 12, _MUTED))
+        self.autoLimit = SpinBox()
+        self.autoLimit.setRange(1, 200)
+        self.autoLimit.setValue(22)
+        limit_row.addWidget(self.autoLimit)
+        self.autoUnit = ComboBox()
+        self.autoUnit.addItems(["条", "分钟"])
+        limit_row.addWidget(self.autoUnit)
+        limit_row.addStretch(1)
+        abox.addLayout(limit_row)
+        pace_row = QHBoxLayout()
+        pace_row.addWidget(_tlabel("节奏", 12, _MUTED))
+        self.autoPace = ComboBox()
+        self.autoPace.addItems(["自然", "快一点", "慢一点"])
+        pace_row.addWidget(self.autoPace)
+        pace_row.addStretch(1)
+        abox.addLayout(pace_row)
+        self.autoStartButton = PrimaryPushButton(T("开始"))
+        self.autoStartButton.clicked.connect(self._auto_start)
+        abox.addWidget(self.autoStartButton)
+        abox.addWidget(self._hint("开始后会自动发送，达到上限、对方拒绝、切走会话或 15 分钟没新消息都会停。"))
+        self.autoCard.hide()
+        body.addWidget(self.autoCard)
+
+        self.autoBar = QWidget()
+        bar_box = QHBoxLayout(self.autoBar)
+        bar_box.setContentsMargins(0, 0, 0, 0)
+        self.autoStatus = _label("", 12, theme.P["green"])
+        bar_box.addWidget(self.autoStatus, 1)
+        self.autoStopButton = PushButton(T("停止"))
+        self.autoStopButton.setFixedHeight(26)
+        self.autoStopButton.clicked.connect(lambda: self.on_autochat_stop and self.on_autochat_stop())
+        bar_box.addWidget(self.autoStopButton)
+        self.autoBar.hide()
+        body.addWidget(self.autoBar)
+        self.autoSwitch.checkedChanged.connect(self._auto_switch_changed)
+
         chat_row = QHBoxLayout()
         chat_row.setSpacing(8)
         prefix = _tlabel("当前会话", 12, _MUTED)
@@ -1203,6 +1291,21 @@ class Overlay:
                 f" border: 1px solid {theme.P['border']}; border-radius: 6px; padding: 2px 10px; }}"
                 f"QPushButton:hover {{ border-color: {theme.P['accent']}; }}")
 
+
+    def _install_hotkey(self):
+        """Ctrl+Alt+S 急停。注册不上就算了，面板上的「停止」还在。"""
+        try:
+            import ctypes
+
+            self._hotkey_id = 0xC0DE
+            self._hotkey_filter = _HotkeyFilter(
+                self._hotkey_id, lambda: self.on_autochat_stop and self.on_autochat_stop())
+            self.app.installNativeEventFilter(self._hotkey_filter)
+            ok = self.app.user32.RegisterHotKey(int(self.win.winId()), self._hotkey_id, 0x0001 | 0x0002, ord("S"))
+            self.log("[热键] Ctrl+Alt+S 注册" + ("成功" if ok else "失败（用面板按钮停止）"))
+        except Exception as exc:
+            self.log("[热键] 注册异常：" + str(exc)[:60])
+
     def _back_home(self):
         self.jev.keyEdit.clear()
         self.draft.keyEdit.clear()
@@ -1903,6 +2006,35 @@ class Overlay:
         marker = "\n" + T("解读") + "："
         base = current.split(marker)[0]
         self.psychWhy.setText(base + marker + (text or T("解读失败，稍后再试")))
+
+    # ── 自主聊天 ─────────────────────────────────────────────────────
+    def _auto_switch_changed(self, on):
+        if not on:
+            self.autoCard.hide()
+            if self.on_autochat_stop:
+                self.on_autochat_stop()
+            return
+        self.autoCard.show()
+
+    def _auto_start(self):
+        topic = self.autoTopic.text().strip()
+        if not topic:
+            self.set_status(T("先填一个本轮主题"), "warning")
+            return
+        if self.on_autochat_start:
+            self.on_autochat_start(topic, self.autoLimit.value(),
+                                   self.autoUnit.currentText(), self.autoPace.currentText())
+
+    def set_autochat_running(self, on, text=""):
+        self.autoCard.setVisible(not on and self.autoSwitch.isChecked())
+        self.autoStartButton.setEnabled(not on)
+        self.autoBar.setVisible(on)
+        if text:
+            self.autoStatus.setText(text)
+
+    def update_autochat(self, text):
+        if text:
+            self.autoStatus.setText(text)
 
     def _render_psych(self, result):
         psy = (result or {}).get("psych") or {}

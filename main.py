@@ -16,9 +16,9 @@ from collections import deque
 from datetime import datetime
 
 from PySide6.QtCore import QTimer
-from app import archive, contacts, metrics, net, psych, roles, settings, update, worker
+from app import archive, autochat as autochat_mod, contacts, metrics, net, psych, roles, settings, update, worker
 from app.capture import dpi_aware, find_chat_hwnd, integrity_rid, window_rect
-from app.fill import fill
+from app.fill import fill, press_enter
 from app.overlay import Overlay
 from app.version import VERSION
 from core.engine import analyze
@@ -314,6 +314,7 @@ portrait_results = queue.Queue()
 portrait_busy = set()
 psych_results = queue.Queue()
 psych_busy = set()
+autochat = autochat_mod.AutoChat()
 
 
 def start_summary(title):
@@ -475,6 +476,70 @@ def _open_chat_from_archive(chat_key):
         ov.set_status(f"{T('已切到')} {title}", "idle")
 
 
+def start_autochat(topic, limit, unit, pace):
+    """开启自主聊天：先确认会话，再要一次确认，然后开始跑。"""
+    chat = ov.current_chat()
+    if not state.get("hwnd"):
+        ov.set_status(T("还没找到聊天窗口，先打开聊天软件"), "warning")
+        return
+    if not chat:
+        ov.set_status(T("还没识别到会话"), "warning")
+        return
+    answer = QMessageBox.question(
+        ov.win, T("自主聊天"),
+        T("接下来会自动发送到「{chat}」，最多 {n} {unit}。\n发送前会按人的节奏等待，"
+          "随时可以按 Ctrl+Alt+S 停止。\n\n确定开始吗？").format(chat=chat, n=limit, unit=unit),
+        QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+    if answer != QMessageBox.Yes:
+        return
+    autochat.start(chat, topic, limit, unit, pace)
+    ov.set_autochat_running(True, T("自主聊天中") + " · " + autochat.summary())
+    ov.set_status(T("自主聊天已开始"), "success")
+
+
+def stop_autochat(reason=""):
+    if autochat.active:
+        autochat.stop(reason or T("手动停止"))
+    ov.set_autochat_running(False)
+    ov.autoSwitch.setChecked(False)
+    if reason:
+        ov.set_status(T("自主聊天已停止：") + str(reason), "warning")
+        ov.log("[自主聊天] 停止：" + str(reason))
+
+
+def _autochat_tick():
+    """每轮 tick 调：管上限、会话、窗口，到点就发。"""
+    if not autochat.active:
+        return
+    hwnd = state.get("hwnd")
+    if ov.current_chat() != autochat.chat:
+        stop_autochat(T("会话变了"))
+        return
+    if not hwnd or not u32.IsWindow(hwnd):
+        stop_autochat(T("聊天窗口不在了"))
+        return
+    if autochat.exhausted():
+        stop_autochat(T("已到上限"))
+        return
+    ov.update_autochat(T("自主聊天中") + " · " + autochat.summary())
+    if not autochat.ready():
+        return
+    text = autochat.take()
+    try:
+        fill(hwnd, state["area"], text, state.get("app_obj"))
+        press_enter(hwnd)
+    except Exception as exc:
+        stop_autochat(str(exc)[:60])
+        return
+    autochat.count_sent()
+    ov.log(f"[自主聊天] #{autochat.sent} 已发送：{text[:40]}")
+    if autochat.exhausted():
+        stop_autochat(T("已到上限"))
+        return
+    # 等对方下一条再排期
+    autochat.pending = ""
+
+
 def tick():
     try:
         dock()
@@ -499,6 +564,10 @@ def tick():
                 continue
             if kind == "ok":
                 chat_of(title)["result"] = r  # 先存着；正看着这个会话才立刻贴上去
+                if autochat.active and title == autochat.chat and r.get("best_reply"):
+                    her = next((str(t) for who, t, *_ in reversed(chat_of(title)["history"])
+                                if who == "her"), "")
+                    autochat.schedule(r["best_reply"], len(her))
                 if title == ov.current_chat():
                     ov.show(r)
                 else:
@@ -517,6 +586,7 @@ def tick():
                 ov.show_portrait(title, portrait_text(payload), payload.get("updated_at", ""))
             elif title == ov.current_chat():
                 ov.set_status(f"{T('画像更新失败')}：{payload}", "warning")
+        _autochat_tick()
         while not psych_results.empty():
             kind, title, payload = psych_results.get()
             psych_busy.discard(title)
@@ -555,10 +625,13 @@ if __name__ == "__main__":  # Windows 的 spawn 会让子进程重新执行本�
     ov = Overlay(on_fill=fill_reply, on_toggle_capture=on_toggle_capture,
                  on_target_change=on_target_change, on_toggle_debug=set_debug,
                  on_language_changed=on_language_changed, on_summary=start_summary, on_portrait=start_portrait, on_psych_deep=start_psych_deep,
+                 on_autochat_start=start_autochat, on_autochat_stop=stop_autochat,
                  on_archive=toggle_archive,
                  result_of=lambda t: chats.get(t, {}).get("result"))
     ov.log("[网络] " + net_msg)
     ov.set_archive_count(_archive_count())
+    if os.environ.get("JEV_AUTOCHAT"):  # 调试/截图用：启动就展开自主聊天配置卡
+        QTimer.singleShot(700, lambda: ov.autoSwitch.setChecked(True))
     if os.environ.get("JEV_OPEN_ARCHIVE"):  # 调试/截图用：启动就打开档案窗口
         QTimer.singleShot(900, toggle_archive)
     try:
