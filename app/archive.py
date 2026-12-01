@@ -117,6 +117,14 @@ class ArchiveWindow(QWidget):
         self.on_open_chat = on_open_chat
         self._rows: list[dict] = []
         self.setWindowTitle("档案管理")
+        try:
+            from app.overlay import _icon_path
+            from PySide6.QtGui import QIcon
+            import os as _os
+            if _os.path.exists(_icon_path()):
+                self.setWindowIcon(QIcon(_icon_path()))
+        except Exception:
+            pass
         # 主面板是常驻置顶的，档案窗口也得置顶，否则会被它压住
         self.setWindowFlags(Qt.Window | Qt.WindowStaysOnTopHint)
         self.resize(1000, 660)

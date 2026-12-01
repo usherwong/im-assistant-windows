@@ -16,6 +16,7 @@ hiddenimports = [
     "core.llm",
 ]
 datas, binaries = [], []
+datas += [("docs/icon.ico", "docs")]  # 窗口/任务栏图标（exe 图标另由 icon= 指定）
 for pkg in (
     "rapidocr_onnxruntime",  # .onnx 模型 + config.yaml 是包数据，不收就是启动即炸
     "onnxruntime",           # capi 下面那堆 DLL

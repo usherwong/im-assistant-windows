@@ -9,7 +9,7 @@ from math import isfinite
 from types import SimpleNamespace
 
 from PySide6.QtCore import QObject, QPoint, QPointF, QSize, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import (QColor, QDesktopServices, QFont, QPainter, QPainterPath,
+from PySide6.QtGui import (QColor, QDesktopServices, QFont, QIcon, QPainter, QPainterPath,
                            QPen, QPixmap)
 from PySide6.QtWidgets import (
     QApplication, QFrame, QHBoxLayout, QLabel, QPushButton, QSizeGrip, QSizePolicy,
@@ -35,6 +35,12 @@ _RELATIONSHIPS = [
     ("不填", ""), ("恋人", "romantic partners"), ("朋友", "friends"), ("同事", "colleagues"),
     ("家人", "family"), ("自定义", None),
 ]
+
+
+def _icon_path() -> str:
+    """打包后在 _MEIPASS/docs，源码跑在仓库 docs/。"""
+    root = getattr(sys, "_MEIPASS", os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    return os.path.join(root, "docs", "icon.ico")
 
 
 def _choice(answers, name, scene=None):
@@ -255,6 +261,8 @@ class Overlay:
         on_summary(会话名) → 用户点了「总结」，后台跑一次。
         on_portrait(会话名) → 用户点了「更新画像」，后台跑一次。"""
         self.app = QApplication.instance() or QApplication([])
+        if os.path.exists(_icon_path()):
+            self.app.setWindowIcon(QIcon(_icon_path()))  # 任务栏/Alt-Tab 用这个
         setTheme(Theme.DARK if theme.P["dark"] else Theme.LIGHT)
         setThemeColor(_GREEN, save=False)
         self.on_fill = on_fill
@@ -288,6 +296,8 @@ class Overlay:
         self.win = _MainWindow(self._relayout)
         self.win.setObjectName("assistantWindow")
         self.win.setWindowTitle("京安智猎")
+        if os.path.exists(_icon_path()):
+            self.win.setWindowIcon(QIcon(_icon_path()))
         self.win.setWindowFlags(Qt.Window | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
         self.win.setStyleSheet(
             f"QWidget#assistantWindow {{ background: {theme.P['bg']}; "
