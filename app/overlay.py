@@ -4,6 +4,7 @@ import os
 import sys
 import threading
 from datetime import datetime
+from urllib.parse import quote
 from math import isfinite
 from types import SimpleNamespace
 
@@ -1477,6 +1478,45 @@ class Overlay:
             return edit
 
         contact_field("姓名 / 称呼", "contactName", "例如：赵明")
+
+        def lookup_field(label, attr, placeholder, url_key):
+            """一个输入框 + 右侧「查询」按钮：按这一行自己的值去 idgraph 查。"""
+            box.addWidget(_tlabel(label, 13))
+            row = QHBoxLayout()
+            row.setSpacing(8)
+            edit = LineEdit()
+            bind(edit, placeholder, "setPlaceholderText")
+            setattr(self, attr, edit)
+            button = PushButton(T("查询"))
+            button.setFixedHeight(30)
+            button.setEnabled(False)
+            bind(button, "用这一行的" + label + "去 idgraph 查社交账号", "setToolTip")
+
+            def refresh(*_):
+                value = edit.text().strip()
+                button.setEnabled(bool(value))
+                button.setToolTip((T("查询") + " " + value) if value else
+                                  (T("先填" + label + "再查询")))
+
+            def open_lookup():
+                value = edit.text().strip()
+                if not value:
+                    return
+                url = "https://idgraph.cropdeckhub.com/?q=" + quote(value)
+                QDesktopServices.openUrl(QUrl(url))
+
+            edit.textChanged.connect(refresh)
+            button.clicked.connect(open_lookup)
+            row.addWidget(edit, 1)
+            row.addWidget(button)
+            box.addLayout(row)
+            return edit
+
+        lookup_field("用户名", "contactUsername", "例如：wang_yin / @dustin_hol", "username")
+        lookup_field("Email", "contactEmail", "例如：a@b.com", "email")
+        contact_field("电话", "contactPhone", "例如：13800000000")
+
+
         contact_field("公司", "contactCompany", "例如：某新能源公司")
         contact_field("职位", "contactPosition", "例如：工艺总监")
         contact_field("来源 / 归属", "contactSource", "例如：候选池-A / 预选客户")
@@ -1486,6 +1526,22 @@ class Overlay:
         self.contactNotes.setFixedHeight(70)
         bind(self.contactNotes, "备注：聊过什么、忌讳、家庭情况…", "setPlaceholderText")
         add_field(box, "备注", self.contactNotes)
+
+        # —— 跟进进度 ——
+        box.addWidget(_tlabel("跟进", 14, "#304c3c", True))
+        self.followStage = ComboBox()
+        self.followStage.setMinimumWidth(0)
+        self.followStage.addItems([T("初次接触"), T("已报价"), T("等反馈"),
+                                   T("已约面试"), T("已成交"), T("暂停")])
+        add_field(box, "阶段", self.followStage)
+        self.followNext = LineEdit()
+        bind(self.followNext, "下一步做什么，例如：周四前把报价单发过去", "setPlaceholderText")
+        add_field(box, "下一步", self.followNext)
+        self.followDue = LineEdit()
+        bind(self.followDue, "截止日期 YYYY-MM-DD（可空）", "setPlaceholderText")
+        add_field(box, "截止", self.followDue)
+        self.followTouch = _label("", 11, _MUTED)
+        box.addWidget(self.followTouch)
 
         self.contactStatus = _label("", 12, _MUTED)
         save_contact = PrimaryPushButton(T("保存对方档案"))
@@ -1511,6 +1567,11 @@ class Overlay:
     def open_profile(self):
         self._refresh_profile()
         self.pages.setCurrentWidget(self.profile)
+
+    def refresh_profile_if_open(self):
+        """档案页开着的时候，自动写回的内容要立刻显示出来。"""
+        if self.pages.currentWidget() is self.profile:
+            self._fill_contact(self.current_chat())
 
     def _close_profile(self):
         self.pages.setCurrentWidget(self.home)
@@ -1556,8 +1617,17 @@ class Overlay:
         self.contactWho.setText(T("当前会话：") + (chat or T("未识别")))
         for attr, key in (("contactName", "display_name"), ("contactCompany", "company"),
                           ("contactPosition", "position"), ("contactSource", "source"),
-                          ("contactStage", "stage"), ("contactNeeds", "needs")):
+                          ("contactStage", "stage"), ("contactNeeds", "needs"),
+                          ("contactUsername", "username"), ("contactEmail", "email"),
+                          ("contactPhone", "phone")):
             getattr(self, attr).setText(str(row.get(key) or ""))
+        follow = row.get("follow_up") or {}
+        stage = str(follow.get("stage") or "")
+        self.followStage.setCurrentIndex(max(0, self.followStage.findText(stage)))
+        self.followNext.setText(str(follow.get("next_step") or ""))
+        self.followDue.setText(str(follow.get("due") or ""))
+        touched = str(follow.get("last_touch") or "")
+        self.followTouch.setText((T("最近联系：") + touched) if touched else "")
         self.contactNotes.setPlainText(str(row.get("notes") or ""))
         self.contactStatus.setText("")
         self._render_portrait(chat)
@@ -1622,7 +1692,14 @@ class Overlay:
                 self.current_chat(), display_name=self.contactName.text().strip(),
                 company=self.contactCompany.text().strip(), position=self.contactPosition.text().strip(),
                 source=self.contactSource.text().strip(), stage=self.contactStage.text().strip(),
-                needs=self.contactNeeds.text().strip(), notes=self.contactNotes.toPlainText().strip())
+                needs=self.contactNeeds.text().strip(), notes=self.contactNotes.toPlainText().strip(),
+                username=self.contactUsername.text().strip(), email=self.contactEmail.text().strip(),
+                phone=self.contactPhone.text().strip(),
+                follow_up={"stage": self.followStage.currentText(),
+                           "next_step": self.followNext.text().strip(),
+                           "due": self.followDue.text().strip(),
+                           "last_touch": (roles.contact(self.current_chat()) or {}).get(
+                               "follow_up", {}).get("last_touch", "")})
         except OSError as exc:
             self.contactStatus.setText(f"{T('保存失败')}：{exc}")
             return

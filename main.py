@@ -15,7 +15,7 @@ import traceback
 from collections import deque
 from datetime import datetime
 
-from app import metrics, net, roles, settings, update, worker
+from app import contacts, metrics, net, roles, settings, update, worker
 from app.capture import dpi_aware, find_chat_hwnd, integrity_rid, window_rect
 from app.fill import fill
 from app.overlay import Overlay
@@ -249,6 +249,16 @@ def drain():
                 if name in chat["senders"]:
                     chat["senders"].remove(name)
                 chat["senders"].insert(0, name)
+        try:
+            her_text = "\n".join(str(text) for who, _, text in new if who == "her")
+            if her_text.strip():
+                notes = contacts.merge(title, her_text, roles)
+                contacts.touch(title, roles)
+                if notes:
+                    ov.log("[档案] 自动写入：" + "；".join(notes))
+                    ov.refresh_profile_if_open()
+        except Exception:
+            pass
         ov.set_targets(title, chat["senders"], target_of(title))  # 显不显示这一行由悬浮窗按开关决定
         if new[-1][0] == "her":  # 只有对方最新说话才值得分析
             msgs = list(chat["history"])
