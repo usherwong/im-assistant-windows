@@ -14,7 +14,7 @@ from PySide6.QtGui import (QColor, QDesktopServices, QFont, QIcon, QPainter, QPa
                            QPen, QPixmap)
 from PySide6.QtWidgets import (
     QApplication, QFrame, QHBoxLayout, QLabel, QPushButton, QSizeGrip, QSizePolicy,
-    QStackedWidget, QVBoxLayout, QWidget,
+    QSpinBox, QStackedWidget, QVBoxLayout, QWidget,
 )
 from qfluentwidgets import (
     BodyLabel, CardWidget, CheckBox, ComboBox, EditableComboBox, FluentIcon as FIF,
@@ -499,9 +499,19 @@ class Overlay:
         abox.addWidget(self.autoTopic)
         limit_row = QHBoxLayout()
         limit_row.addWidget(_tlabel("上限", 12, _MUTED))
-        self.autoLimit = SpinBox()
+        # qfluentwidgets 的 SpinBox 会把数字挤没（按钮占满），这里用原生 QSpinBox：能直接敲数字
+        self.autoLimit = QSpinBox()
         self.autoLimit.setRange(1, 200)
         self.autoLimit.setValue(22)
+        self.autoLimit.setMinimumWidth(96)
+        self.autoLimit.setAlignment(Qt.AlignCenter)
+        self.autoLimit.setStyleSheet(
+            f"QSpinBox {{ background: {theme.P['card']}; color: {theme.P['heading']};"
+            f" border: 1px solid {theme.P['border']}; border-radius: 8px;"
+            f" padding: 4px 6px; min-height: 24px; }}"
+            f"QSpinBox:focus {{ border-color: {theme.P['accent']}; }}"
+            f"QSpinBox::up-button, QSpinBox::down-button {{ width: 16px; background: transparent;"
+            f" border: none; }}")
         limit_row.addWidget(self.autoLimit)
         self.autoUnit = ComboBox()
         self.autoUnit.addItems(["条", "分钟"])
@@ -2015,6 +2025,8 @@ class Overlay:
                 self.on_autochat_stop()
             return
         self.autoCard.show()
+        # 展开时把上限里的数字全选，直接敲就替换，不用先删
+        self.autoLimit.selectAll()
 
     def _auto_start(self):
         topic = self.autoTopic.text().strip()
