@@ -38,7 +38,7 @@ SYSTEM = (
 
 
 def build_prompt(messages, role=None, contact=None, answers=None, metrics=None,
-                 previous=None, keep: int = 60) -> str:
+                 previous=None, keep: int = 60, psych=None) -> str:
     parts = []
     if contact:
         bits = [f"{k}：{contact[k]}" for k in
@@ -48,6 +48,9 @@ def build_prompt(messages, role=None, contact=None, answers=None, metrics=None,
             parts.append("对方档案（用户手填的）：\n" + "\n".join(f"- {b}" for b in bits))
     if previous:
         parts.append("上一版画像（供参考，有变化就更新）：\n" + json.dumps(previous, ensure_ascii=False))
+    if psych:
+        parts.append("这一轮的心理博弈结论（本地词表算出来的，可用来判断他吃哪套）：\n"
+                     + json.dumps(psych, ensure_ascii=False))
     if answers:
         picked = {k: (v.get("choice") or v.get("score"))
                   for k, v in answers.items() if k != "best_reply"}
@@ -88,6 +91,7 @@ def _norm(data: dict, previous: dict | None = None) -> dict:
     old_risk = previous.get("risk") or {}
     levels = ("低", "中", "高")
     return {
+        "psych": previous.get("psych") if previous and previous.get("psych") else None,
         "summary": str(data.get("summary") or previous.get("summary") or "").strip()[:60],
         "style": str(data.get("style") or previous.get("style") or "").strip()[:40],
         "concerns": _list(data.get("concerns")) or list(previous.get("concerns") or [])[:4],
@@ -103,12 +107,13 @@ def _norm(data: dict, previous: dict | None = None) -> dict:
 
 def update_portrait(messages, *, role=None, contact=None, answers=None, metrics=None,
                     previous=None, provider: str = "deepseek", model: str | None = None,
-                    base_url: str | None = None, timeout: float = 45) -> dict:
+                    base_url: str | None = None, timeout: float = 45,
+                    psych=None) -> dict:
     """跑一次画像更新。返回 {"summary", "style", "concerns", "motivators",
     "reliability", "risk", "updated_at", "based_on"}。"""
     spec = DRAFT_PROVIDERS[provider]
     user = build_prompt(messages, role=role, contact=contact, answers=answers,
-                        metrics=metrics, previous=previous)
+                        metrics=metrics, previous=previous, psych=psych)
     key = _api_key(LLM_ENV)
     content = chat(spec.protocol, base_url or spec.base, key, model or spec.default, SYSTEM, [user],
                    temperature=0.3, max_tokens=700, thinking=False,
@@ -121,6 +126,8 @@ def update_portrait(messages, *, role=None, contact=None, answers=None, metrics=
     except Exception as exc:
         raise JevError(f"画像结果解析不出来: {str(content)[:120]!r}") from exc
     portrait = _norm(data, previous)
+    if psych:
+        portrait["psych"] = psych
     portrait["updated_at"] = __import__("datetime").datetime.now().strftime("%Y-%m-%d")
     portrait["based_on"] = {"messages": (metrics or {}).get("her_count") or 0}
     return portrait
@@ -142,6 +149,13 @@ def to_text(portrait: dict) -> str:
     rel = portrait.get("reliability") or {}
     if rel.get("promised"):
         lines.append(f"兑现：承诺 {rel['promised']} 次 / 兑现 {rel.get('delivered', 0)} 次")
+    psy = portrait.get("psych") or {}
+    if psy:
+        bits = [psy.get("state"), ("语气" + psy["distance"]) if psy.get("distance") else "",
+                ("情绪" + psy["valence"]) if psy.get("valence") else ""]
+        line = " ｜ ".join([b for b in bits if b])
+        if line:
+            lines.append("心理：" + line)
     risk = portrait.get("risk") or {}
     high = [(k, v) for k, v in (("合规", risk.get("compliance")), ("信用", risk.get("credit")),
                                ("关系", risk.get("relation")), ("信息", risk.get("info")))

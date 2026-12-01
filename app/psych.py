@@ -187,6 +187,21 @@ def analyze(history: list, times: list | None = None) -> dict:
     }
 
 
+def to_portrait(psych: dict) -> dict:
+    """给画像用的迷你快照：只留结论和最有力的两条证据。"""
+    if not psych:
+        return {}
+    return {
+        "state": psych.get("position", ""),
+        "distance": psych.get("distance", ""),
+        "valence": psych.get("valence", ""),
+        "hesitation": psych.get("hesitation"),
+        "enthusiasm": psych.get("enthusiasm"),
+        "evidence": [item.get("text", "") for item in (psych.get("evidence") or [])[:2]],
+        "advice": list(psych.get("advice") or [])[:2],
+    }
+
+
 def to_text(psych: dict) -> str:
     """界面用的一行摘要（证据和建议另画）。"""
     if not psych:

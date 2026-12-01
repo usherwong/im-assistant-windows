@@ -373,6 +373,7 @@ def portrait_bg(title, msgs, result):
         portrait = update_portrait(
             msgs, role=role, contact=contact, answers=result.get("answers"),
             metrics=local, previous=(contact or {}).get("portrait"),
+            psych=psych.to_portrait(result.get("psych") or {}),
             provider=settings.draft_provider(), model=settings.draft_model() or None,
             base_url=settings.draft_base_url() or None)
         roles.upsert_contact(title, portrait=portrait)
