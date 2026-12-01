@@ -477,10 +477,19 @@ def _open_chat_from_archive(chat_key):
         ov.set_status(f"{T('已切到')} {title}", "idle")
 
 
+def _chat_key(name):
+    """会话名比对用的键：去掉不可见字符（Telegram 标题常带 \u200e）、空白，忽略大小写。"""
+    text = str(name or "")
+    for ch in ("\u200b", "\u200c", "\u200d", "\u200e", "\u200f", "\ufeff"):
+        text = text.replace(ch, "")
+    return "".join(text.split()).casefold()
+
+
 def start_autochat(topic, limit, unit, pace):
     """开启自主聊天：先确认会话，再要一次确认，然后开始跑。"""
     try:
         chat = ov.current_chat()
+        live = state.get("chat") or ""   # 真正在被采集的会话（可能和下拉选中项不同）
         if not state.get("hwnd"):
             ov.set_status(T("还没找到聊天窗口，先打开聊天软件"), "warning")
             return
@@ -490,11 +499,11 @@ def start_autochat(topic, limit, unit, pace):
         answer = QMessageBox.question(
             ov.win, T("自主聊天"),
             T("接下来会自动发送到「{chat}」，最多 {n} {unit}。\n发送前会按人的节奏等待，"
-              "随时可以按 Ctrl+Alt+S 停止。\n\n确定开始吗？").format(chat=chat, n=limit, unit=unit),
+              "随时可以按 Ctrl+Alt+S 停止。\n\n确定开始吗？").format(chat=live or chat, n=limit, unit=unit),
             QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
         if answer != QMessageBox.Yes:
             return
-        autochat.start(chat, topic, limit, unit, pace)
+        autochat.start(live or chat, topic, limit, unit, pace)
         ov.set_autochat_running(True, T("自主聊天中") + " · " + autochat.summary())
         ov.set_status(T("自主聊天已开始"), "success")
     except Exception as exc:
@@ -517,7 +526,7 @@ def _autochat_tick():
     if not autochat.active:
         return
     hwnd = state.get("hwnd")
-    if ov.current_chat() != autochat.chat:
+    if _chat_key(state.get("chat") or ov.current_chat()) != _chat_key(autochat.chat):
         stop_autochat(T("会话变了"))
         return
     if not hwnd or not u32.IsWindow(hwnd):
@@ -569,10 +578,16 @@ def tick():
                 continue
             if kind == "ok":
                 chat_of(title)["result"] = r  # 先存着；正看着这个会话才立刻贴上去
-                if autochat.active and title == autochat.chat and r.get("best_reply"):
-                    her = next((str(t) for who, t, *_ in reversed(chat_of(title)["history"])
-                                if who == "her"), "")
-                    autochat.schedule(r["best_reply"], len(her))
+                if autochat.active and r.get("best_reply"):
+                    if _chat_key(title) == _chat_key(autochat.chat):
+                        her = next((str(t) for who, t, *_ in reversed(chat_of(title)["history"])
+                                    if who == "her"), "")
+                        wait = autochat.schedule(r["best_reply"], len(her))
+                        ov.update_autochat(T("自主聊天中") + f" · {autochat.summary()} · "
+                                           + T("下一句约") + f" {wait:.0f}s")
+                        ov.log(f"[自主聊天] 排期 {wait:.0f}s：{r['best_reply'][:30]}")
+                    else:
+                        ov.log(f"[自主聊天] 结果属于「{title}」，锁定的会话是「{autochat.chat}」，不排期")
                 if title == ov.current_chat():
                     ov.show(r)
                 else:
